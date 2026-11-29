@@ -1257,12 +1257,22 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 		!game.inEndgame &&
 		thinksStall.isEmpty
 
+	lazy val forcedPlayableDupe =
+		(prev.state.clueTokens == 8 || prev.dda.isDefined) &&
+		prev.common.thinksPlayables(prev, giver, assume = false).isEmpty && (
+			game.noRecurse || {
+				val severity = if prev.state.clueTokens == 8 then 4 else 2
+				val maxStall = if prev.state.clueTokens == 8 then STALL_TO_SEVERITY(StallInterp.Clues8) else 2
+				alternativeClue(ctx, severity, maxStall).contains(bob)
+			}
+		)
+
 	val actualDischarge = receiver != state.ourPlayerIndex && !thinksClueIsStall(bob) && state.deck(focus).id().exists: focusId =>
 		!state.isInverted(focusId) && (
 			(state.isBasicTrash(focusId) && (hasUsefulNewlyCluedNonFocus || hasUnplayableUsefulInEmpathy)) || (
 				!state.isBasicTrash(focusId) &&
 				uddAllowed &&
-				!(state.isPlayable(focusId) && (prev.state.clueTokens == 8 || prev.dda.isDefined)) &&
+				!(state.isPlayable(focusId) && forcedPlayableDupe) &&
 				state.hands(receiver).exists(o => o != focus && game.isTouched(o) && state.deck(o).matches(focusId))
 			)
 		)
@@ -1309,7 +1319,7 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 							!state.isBasicTrash(id) &&
 							!state.isCritical(id) &&
 							!state.isInverted(id) &&
-							!(state.isPlayable(id) && (prev.state.clueTokens == 8 || prev.dda.isDefined)) &&
+							!(state.isPlayable(id) && forcedPlayableDupe) &&
 							state.hands(receiver).exists: o =>
 								o != focus &&
 								game.isTouched(o) &&

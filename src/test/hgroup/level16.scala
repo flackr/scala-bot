@@ -557,6 +557,28 @@ class UnknownDupeDischarge extends munit.FunSuite:
 		assert(endgame.inEndgame)
 		hasStatus(endgame, Bob, 3, CardStatus.None)
 
+	test("still triggers UDD at 8 clues when other clues available"):
+		val eightClues = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g1", "g1", "g4", "y1"),
+			Vector("r5", "g5", "y2", "y5"),
+			Vector("b1", "r3", "p3", "b3")
+		),
+			starting = Donald,
+			clueTokens = 8,
+		)
+		.pipe(takeTurn("Donald clues green to Bob"))
+		.tap: g =>
+			// With plenty of other clues available,
+			// this is still treated as an UDD.
+			assertEquals(g.lastMove, Some(ClueInterp.Play))
+			assertEquals(g.waiting.length, 1)
+			hasStatus(g, Alice, 3, CardStatus.Bluffed)
+			hasStatus(g, Bob, 1, CardStatus.CalledToDiscard)
+		.pipe(takeTurn("Alice plays r1 (slot 3)"))
+
+		hasStatus(eightClues, Bob, 1, CardStatus.CalledToDiscard)
+
 	test("discards focused chop card first ahead of left clued trash in UDD"):
 		val game = setup(HGroup.atLevel(16), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
