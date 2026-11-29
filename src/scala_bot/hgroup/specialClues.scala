@@ -31,7 +31,7 @@ def bluffInterferes(game: HGroup, giver: Int, reacting: Int): Boolean =
 	val state = game.state
 	state.hands(reacting).exists: o =>
 		// game.players(reacting).thoughts(o).possible.contains(truth) &&	// any f/gd should block a bluff
-		((game.isBlindPlaying(o) && !(giver != state.ourPlayerIndex && game.xmeta(o).fStatus.contains(FStatus.PossiblyOn(state.ourPlayerIndex)))) ||
+		((game.isBlindPlaying(o) && (giver == state.ourPlayerIndex || !game.xmeta(o).fStatus.contains(FStatus.PossiblyOn(state.ourPlayerIndex)))) ||
 			game.meta(o).status == CardStatus.GentlemansDiscard)
 
 def validBluff(game: HGroup, action: ClueAction, blind: Identity, reacting: Int, connected: FastBitSet, symmetric: Boolean = false) =
