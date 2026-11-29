@@ -862,16 +862,22 @@ def connect5ColorEjection(ctx: ClueContext, id: Identity, looksDirect: Boolean, 
 	if bobBlindPlays < 2 then
 		return Nil
 
+	def validBlindPlay(b: Identity, fp: Int) =
+		state.isPlayable(b) &&
+		!state.isInverted(b) &&
+		!prev.players(giver).isDuped(prev, b, fp) &&
+		prev.players(giver).hypoStacks(b.suitIndex) < b.rank
+
 	game.findNthFinesse(bob, 2, connected = FastBitSet.single(focus), ignore = ignore).filterNot(resetFinesse) match
 		case None => Nil
 		case Some(fp2) =>
 			val bIdsOpt: Option[List[Identity]] = knownId(fp2) match
 				case Some(b) =>
-					Option.when(state.isPlayable(b) && !state.isInverted(b))(List(b))
+					Option.when(validBlindPlay(b, fp2))(List(b))
 				case None if findOwn.contains(bob) =>
-					val playable = game.players(bob).thoughts(fp2).inferred.filter(i => state.isPlayable(i) && !state.isInverted(i))
+					val playable = game.players(bob).thoughts(fp2).inferred.filter(validBlindPlay(_, fp2))
 					Option.when(playable.nonEmpty):
-						val commonPlayable = game.common.thoughts(fp2).inferred.filter(i => state.isPlayable(i) && !state.isInverted(i))
+						val commonPlayable = game.common.thoughts(fp2).inferred.filter(validBlindPlay(_, fp2))
 						commonPlayable.when(_.isEmpty)(_ => playable).toList
 				case _ => None
 
@@ -1289,6 +1295,12 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 		state.deck(o).id().orElse:
 			Option.when(game.future(o).length == 1)(game.future(o).head)
 
+	def validBlindPlay(b: Identity, fp: Int) =
+		state.isPlayable(b) &&
+		!state.isInverted(b) &&
+		!prev.players(giver).isDuped(prev, b, fp) &&
+		prev.players(giver).hypoStacks(b.suitIndex) < b.rank
+
 	val unconfirmedTrash = state.heldOrders.filter(prev.provingTrash(_, giver, findOwn))
 
 	game.findNthFinesse(bob, 3, connected = FastBitSet.single(focus), ignore = unconfirmedTrash).filterNot(resetFinesse) match
@@ -1296,11 +1308,11 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 		case Some(fp3) =>
 			val bIdsOpt: Option[List[Identity]] = knownId(fp3) match
 				case Some(b) =>
-					Option.when(state.isPlayable(b) && !state.isInverted(b))(List(b))
+					Option.when(validBlindPlay(b, fp3))(List(b))
 				case None if findOwn.contains(bob) =>
-					val playable = game.players(bob).thoughts(fp3).inferred.filter(i => state.isPlayable(i) && !state.isInverted(i))
+					val playable = game.players(bob).thoughts(fp3).inferred.filter(validBlindPlay(_, fp3))
 					Option.when(playable.nonEmpty):
-						val commonPlayable = common.thoughts(fp3).inferred.filter(i => state.isPlayable(i) && !state.isInverted(i))
+						val commonPlayable = common.thoughts(fp3).inferred.filter(validBlindPlay(_, fp3))
 						commonPlayable.when(_.isEmpty)(_ => playable).toList
 				case _ => None
 

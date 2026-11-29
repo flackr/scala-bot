@@ -614,7 +614,7 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 			&&
 			(simplestFps.contains(fp) || !fp.isBluff)		// A bluff can't be an ambiguous connection
 
-		val directOrSaveIds = simplestFps.filter(fp => !fp.discharge && fp.connections.isEmpty)
+		val nonWcIds = simplestFps.filter(fp => !fp.discharge && !requiresWc(fp))
 			.foldLeft(IdentitySet.empty)((a, fp) => a.union(fp.ids))
 		val (ambiguousFps, unambiguousFps) = allFps.partition(_.ambiguous)
 
@@ -631,7 +631,7 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 				trashFinesse = fp.trashFinesse,
 				needsBlindPlay = fp.needsBlindPlay,
 				discharge = fp.discharge,
-				keepInfs = if fp.discharge then fp.ids.intersect(directOrSaveIds) else IdentitySet.empty
+				keepInfs = if fp.discharge then fp.ids.intersect(nonWcIds) else IdentitySet.empty
 			)
 
 		val ambiguousWcs = (ambiguousOwn ++ ambiguousFps).collect:

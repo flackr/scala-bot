@@ -80,7 +80,13 @@ private def revert(g: HGroup, order: Int, ids: List[Identity], forceReset: Boole
 			)
 		.withMeta(order)(_.copy(status = CardStatus.None, hidden = false))
 	else
-		g.withThought(order)(_.copy(inferred = newInferred))
+		g.withThought(order): t =>
+			val newInfoLock =
+				if !t.infoLock.isDefined then t.infoLock
+				else
+					val narrowed = t.infoLock.get.difference(ids)
+					if narrowed.nonEmpty then narrowed.toOpt else IdentitySetOpt.empty
+			t.copy(inferred = newInferred, infoLock = newInfoLock)
 
 def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boolean = false, elim: Boolean = true, hypo: Option[Int] = None): HGroup =
 	case class Struct(
@@ -220,18 +226,35 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 			val (currGame, disambiguatedWcs) = acc
 			val sameFocusWcs = retainWCs.filter(_.focus == focus)
 
+			val remainingFromWcs = sameFocusWcs.foldLeft(IdentitySet.empty)((a, wc) => a.union(wc.inferences))
+			val nonWcInfs = currGame.common.thoughts(focus).inferred.difference(remainingFromWcs)
+			val validNonWcInfs = currGame.state.deck(focus).id()
+				.fold(currGame.me.thoughts(focus).possible.intersect(nonWcInfs)): id =>
+					if nonWcInfs.contains(id) then IdentitySet.single(id) else IdentitySet.empty
+			val hasNonWcInfs = currGame.common.thoughts(focus).infoLock.isDefined && validNonWcInfs.nonEmpty
+			val allAmbiguousWcs = sameFocusWcs.filter(_.ambiguousSelf)
+
 			val (g2, newDisambiguated) =
-				if sameFocusWcs.nonEmpty && sameFocusWcs.forall(wc => wc.symmetric || wc.ambiguousSelf) then
+				if !hasNonWcInfs && allAmbiguousWcs.nonEmpty && sameFocusWcs.forall(wc => wc.symmetric || wc.ambiguousSelf) then
 					val turn = sameFocusWcs.head.turn
 					val action = currGame.state.actionList(turn).collectFirst { case a: ClueAction => a }.get
 
-					// TODO: Only write the next-simplest connections, not all of them?
-					val ambiguousWcs = sameFocusWcs.filter(_.ambiguousSelf)
+					def wcSimp(wc: WaitingConnection) =
+						fpSimplicity(currGame.state, FocusPossibility(wc.inferences, wc.connections, ClueInterp.Play, symmetric = wc.symmetric, trashFinesse = wc.trashFinesse, needsBlindPlay = wc.needsBlindPlay, discharge = wc.discharge), wc.receiver, currGame.state.ourPlayerIndex)
+
+					val actualId = currGame.me.thoughts(focus).id()
+					val baseWcs = allAmbiguousWcs.filter(wc => actualId.forall(wc.inferences.contains))
+					val ambiguousWcs =
+						if baseWcs.isEmpty then allAmbiguousWcs
+						else
+							val minSimp = baseWcs.map(wcSimp).min
+							allAmbiguousWcs.filter(wcSimp(_) <= minSimp)
 
 					Log.error(s"assigning previously-ambiguous connections on $focus to ${ambiguousWcs.map(w => s"[${w.inferences.fmt(g.state)}]")}")
 					val assigned = assignConns(currGame, action, ambiguousWcs.map(wc => FocusPossibility(wc.inferences, wc.connections, ClueInterp.Play, symmetric = wc.symmetric, trashFinesse = wc.trashFinesse, needsBlindPlay = wc.needsBlindPlay, discharge = wc.discharge)), focus, retroactive = true)
 						.withThought(focus): t =>
-							t.copy(inferred = t.possible.intersect(ambiguousWcs.foldLeft(IdentitySet.empty)((a, wc) => a.union(wc.inferences))))
+							val newInferred = t.possible.intersect(ambiguousWcs.foldLeft(IdentitySet.empty)((a, wc) => a.union(wc.inferences)))
+							t.copy(inferred = newInferred, infoLock = if newInferred.nonEmpty then newInferred.toOpt else IdentitySetOpt.empty)
 					(assigned, disambiguatedWcs ++ ambiguousWcs)
 				else
 					acc

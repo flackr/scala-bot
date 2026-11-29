@@ -221,6 +221,79 @@ class FiveColorEjection extends munit.FunSuite:
 		hasStatus(game, Bob, 3, CardStatus.None)
 		hasStatus(game, Bob, 4, CardStatus.Bluffed)
 
+	test("doesn't assume 5CE for duplicate playable"):
+		// Receiving: Donald's 2FP (r1) duplicates Alice's finessed r1, so it cannot be a 5CE.
+		val recv = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("p4", "g5", "y3", "r4"),
+			Vector("r3", "r2", "r2", "y5"),
+			Vector("y4", "r1", "r4", "g2")
+		),
+			starting = Bob,
+			playStacks = Some(Vector(0, 0, 4, 0, 2))
+		)
+		.pipe(takeTurn("Bob clues 3 to Cathy")) // r1 (Alice) > r2 (Cathy) > r3 (Cathy)
+		.pipe(takeTurn("Cathy clues blue to Alice (slot 3)"))
+
+		hasStatus(recv, Donald, 2, CardStatus.None)
+		hasInfs(recv, None, Alice, 3, Vector("b1"))
+
+		// Giving: Bob's 2FP (b1) duplicates Donald's clued b1, so cluing Cathy's r5 is a mistake.
+		val give = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g3", "b1", "y4", "p3"),
+			Vector("r5", "g4", "y3", "p4"),
+			Vector("b1", "y2", "g2", "p2")
+		),
+			init = preClue(Donald, 1, Seq("blue", "1"))
+		)
+		.pipe(takeTurn("Alice clues red to Cathy"))
+
+		assertEquals(give.lastMove, Some(ClueInterp.Mistake))
+
+	test("recognizes ignored 5CE"):
+		// Case 1: Direct play exists; Cathy clues instead of playing 2FP.
+		val direct = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("g3", "y4", "p3", "b4", "g4"),
+			Vector("g2", "b1", "p4", "b3", "y3")
+		),
+			starting = Bob
+		)
+		.pipe(takeTurn("Bob clues red to Alice (slot 1)"))
+		.tap: g =>
+			hasStatus(g, Cathy, 2, CardStatus.Bluffed)
+			hasInfs(g, None, Alice, 1, Vector("r1", "r5"))
+		.pipe(takeTurn("Cathy clues 4 to Bob"))
+
+		hasStatus(direct, Cathy, 2, CardStatus.None)
+		hasInfs(direct, None, Alice, 1, Vector("r1"))
+
+		// Case 2: 4-player with finesse on Donald (r1 -> r2) and possible 5CE on Cathy (2FP b1); ignoring 5CE keeps r2 + Donald's finesse.
+		val finesseFallback = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g3", "y4", "p3", "b4"),
+			Vector("g2", "b1", "p4", "b3"),
+			Vector("r1", "y2", "g4", "p2")
+		),
+			clueTokens = 7,
+			starting = Bob
+		)
+		.pipe(takeTurn("Bob clues red to Alice (slot 1)"))
+		.tap: g =>
+			hasStatus(g, Cathy, 2, CardStatus.Bluffed)
+			hasStatus(g, Donald, 1, CardStatus.Finessed)
+			hasInfs(g, None, Alice, 1, Vector("r1", "r2", "r5"))
+		.pipe(takeTurn("Cathy discards b3", "p3"))
+
+		hasStatus(finesseFallback, Cathy, 3, CardStatus.None)
+		hasStatus(finesseFallback, Donald, 1, CardStatus.Finessed)
+		hasInfs(finesseFallback, None, Alice, 1, Vector("r1", "r2"))
+
+		val afterDonaldIgnores = finesseFallback.pipe(takeTurn("Donald discards p2", "y3"))
+		hasStatus(afterDonaldIgnores, Donald, 2, CardStatus.None)
+		hasInfs(afterDonaldIgnores, None, Alice, 1, Vector("r1"))
+
 
 class UnknownTrashDischarge extends munit.FunSuite:
 	override def beforeAll() = Logger.setLevel(LogLevel.Off)
@@ -421,6 +494,73 @@ class UnknownTrashDischarge extends munit.FunSuite:
 		hasStatus(recv, Alice, 4, CardStatus.None)
 		hasStatus(recv, Alice, 5, CardStatus.None)
 
+	// From https://hanab.live/shared-replay/2083304#13
+	test("doesn't assume UTD for duplicate playable"):
+		val game = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("p4", "g5", "y3", "r4"),
+			Vector("r3", "r2", "r2", "y5"),
+			Vector("y4", "r4", "r1", "g2")
+		),
+			starting = Bob,
+			playStacks = Some(Vector(0, 0, 4, 0, 2))
+		)
+		.pipe(takeTurn("Bob clues 3 to Cathy")) // r1 (Alice) > r2 (Bob) > r3 (Bob)
+		.tap:g =>
+			hasInfs(g, None, Alice, 1, Vector("r1"))
+		.pipe(takeTurn("Cathy clues 3 to Alice (slot 3)"))
+
+		// Donald's r1 would duplicate the r1 we've been finessed for,
+		// this should not be considered a possible UTD.
+		hasStatus(game, Donald, 3, CardStatus.None)
+		hasInfs(game, None, Alice, 3, Vector("p3"))
+
+	// Adapted from previous with other playable:
+	test("recognizes ignored UTD"):
+		val game = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("p4", "g5", "y3", "r4"),
+			Vector("r3", "r2", "r2", "y5"),
+			Vector("y4", "r4", "y1", "g2")
+		),
+			starting = Bob,
+			playStacks = Some(Vector(0, 0, 4, 0, 2))
+		)
+		.pipe(takeTurn("Bob clues 3 to Cathy")) // r1 (Alice) > r2 (Bob) > r3 (Bob)
+		.tap:g =>
+			hasInfs(g, None, Alice, 1, Vector("r1"))
+		.pipe(takeTurn("Cathy clues 3 to Alice (slot 3)"))
+		.tap:g =>
+			// This could be a UTD on Donald
+			hasStatus(g, Donald, 3, CardStatus.Bluffed)
+		.pipe(takeTurn("Donald clues 4 to Bob"))
+
+		// After Donald doesn't play, we should assume it was a direct play.
+		hasStatus(game, Donald, 3, CardStatus.None)
+		hasInfs(game, None, Alice, 3, Vector("p3"))
+
+	test("falls back to simplest self-finesse when UTD is ignored and no direct play exists"):
+		val game = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("p4", "g5", "y3", "b4"),
+			Vector("r4", "r2", "p4", "y5"),
+			Vector("y4", "r4", "y1", "g2")
+		),
+			starting = Cathy,
+			playStacks = Some(Vector(1, 0, 4, 0, 0))
+		)
+		.pipe(takeTurn("Cathy clues 3 to Alice (slot 3)"))
+		.tap: g =>
+			hasStatus(g, Donald, 3, CardStatus.Bluffed)
+			hasStatus(g, Alice, 1, CardStatus.None)
+		.pipe(takeTurn("Donald clues 4 to Bob"))
+
+		// After Donald doesn't play, Alice falls back to the 1-card self-finesse r2 -> r3 (not 2-card y3/b3/p3).
+		hasStatus(game, Donald, 3, CardStatus.None)
+		assert(!game.meta(game.state.hands(Alice.ordinal)(2)).trash)
+		hasStatus(game, Alice, 1, CardStatus.Finessed)
+		hasInfs(game, None, Alice, 1, Vector("r2"))
+		hasInfs(game, None, Alice, 3, Vector("r3"))
 
 class UnknownDupeDischarge extends munit.FunSuite:
 	override def beforeAll() = Logger.setLevel(LogLevel.Off)
@@ -652,6 +792,99 @@ class UnknownDupeDischarge extends munit.FunSuite:
 		hasStatus(game, Alice, 1, CardStatus.None)
 		assert(!game.meta(game.state.hands(Alice.ordinal)(0)).trash)
 		hasInfs(game, None, Alice, 1, Vector("r2"))
+
+	test("doesn't assume UDD for duplicate playable"):
+		// Receiving: Donald's 3FP (r1) duplicates Alice's finessed r1, so it cannot be a UDD.
+		val recv = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("p4", "g5", "y3", "r4"),
+			Vector("r3", "r2", "r2", "y5"),
+			Vector("y4", "r4", "r1", "g2")
+		),
+			starting = Bob,
+			clueTokens = 7,
+			playStacks = Some(Vector(0, 1, 4, 0, 0))
+		)
+		.pipe(takeTurn("Bob clues 3 to Cathy")) // r1 (Alice) > r2 (Cathy) > r3 (Cathy)
+		.pipe(takeTurn("Cathy clues 2 to Alice (slots 2,3)"))
+
+		hasStatus(recv, Donald, 3, CardStatus.None)
+		hasInfs(recv, None, Alice, 2, Vector("y2"))
+
+		// Giving: Bob's 3FP (b1) duplicates Donald's clued b1, so UDD on Cathy's r2, r2 is a mistake.
+		val give = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g3", "p3", "b1", "y4"),
+			Vector("r2", "r2", "g4", "p4"),
+			Vector("b1", "y3", "g2", "p2")
+		),
+			clueTokens = 7,
+			init = preClue(Donald, 1, Seq("blue", "1"))
+		)
+		.pipe(takeTurn("Alice clues red to Cathy"))
+
+		assertEquals(give.lastMove, Some(ClueInterp.Mistake))
+
+	test("recognizes ignored rank UDD, known-connection UDD, and self-finesse fallback"):
+		// Case 1: Rank UDD with direct play r2; ignoring UDD keeps r2 instead of promoting ambiguous self-finesses.
+		val rankDirect = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("g3", "p3", "y4", "b4", "g4"),
+			Vector("g2", "p2", "b1", "y3", "b3")
+		),
+			playStacks = Some(Vector(1, 0, 0, 0, 0)),
+			clueTokens = 7,
+			starting = Bob
+		)
+		.pipe(takeTurn("Bob clues 2 to Alice (slots 1,2)"))
+		.tap: g =>
+			hasStatus(g, Cathy, 3, CardStatus.Bluffed)
+		.pipe(takeTurn("Cathy discards b3", "p4"))
+
+		hasStatus(rankDirect, Cathy, 4, CardStatus.None)
+		hasStatus(rankDirect, Alice, 1, CardStatus.None)
+		hasStatus(rankDirect, Alice, 3, CardStatus.None)
+		hasInfs(rankDirect, None, Alice, 1, Vector("r2"))
+
+		// Case 2: Known-connection play (r2 off Donald's known r1); ignoring UDD preserves r2.
+		val knownConn = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g3", "p3", "y4", "b4"),
+			Vector("g2", "p2", "b1", "y3"),
+			Vector("r1", "y2", "g4", "p4")
+		),
+			clueTokens = 7,
+			starting = Bob,
+			init = fullyKnown[HGroup](Donald, 1, "r1")
+		)
+		.pipe(takeTurn("Bob clues red to Alice (slots 1,2)"))
+		.tap: g =>
+			hasStatus(g, Cathy, 3, CardStatus.Bluffed)
+		.pipe(takeTurn("Cathy discards y3", "b3"))
+
+		hasStatus(knownConn, Cathy, 4, CardStatus.None)
+		hasStatus(knownConn, Alice, 1, CardStatus.None)
+		hasInfs(knownConn, None, Alice, 1, Vector("r2"))
+
+		// Case 3: No direct play; ignoring rank UDD falls back to self-finesse on slot 3.
+		val selfFinesse = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("g3", "p3", "y4", "b4", "g4"),
+			Vector("g2", "p2", "b1", "y3", "b3")
+		),
+			clueTokens = 7,
+			starting = Bob
+		)
+		.pipe(takeTurn("Bob clues 2 to Alice (slots 1,2)"))
+		.tap: g =>
+			hasStatus(g, Cathy, 3, CardStatus.Bluffed)
+			hasStatus(g, Alice, 3, CardStatus.None)
+		.pipe(takeTurn("Cathy discards b3", "p4"))
+
+		hasStatus(selfFinesse, Cathy, 4, CardStatus.None)
+		hasStatus(selfFinesse, Alice, 1, CardStatus.None)
+		hasStatus(selfFinesse, Alice, 3, CardStatus.Finessed)
+		hasInfs(selfFinesse, None, Alice, 1, Vector("r2", "y2", "g2", "b2", "p2"))
 
 	test("does not trigger 5CE, UTD, or UDD when cluing Bob directly or at level 15"):
 		// Cluing Bob directly (bob == target) cannot eject or discharge Bob's own hand.

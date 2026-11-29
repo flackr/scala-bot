@@ -289,7 +289,7 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 			Log.highlight(Console.YELLOW, s"finding own!")
 
 			val looksDirect = game.players(receiver).thoughts(focus).id().isEmpty &&
-				simplest.nonEmpty && {
+				simplest.exists(!_.isBluff) && {
 					clue.kind == ClueKind.Colour ||
 					positional.isDefined ||
 					effectiveSavePoss.nonEmpty ||

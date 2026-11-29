@@ -279,6 +279,7 @@ case class HGroup(
 		waiting.exists: wc =>
 			!wc.symmetric && !wc.ambiguousSelf && wc.receiver == giver &&
 			common.thoughts(wc.focus).inferred.contains(id) &&
+			(this.me.thoughts(wc.focus).matches(id) || (this.me.thoughts(wc.focus).matches(id, assume = true) && this.me.thoughts(wc.focus).possible.contains(id))) &&
 			wc.connections.exists: conn =>
 				xmeta(conn.order).fStatus.contains(FStatus.PossiblyOn(giver))
 
