@@ -916,8 +916,8 @@ def connectDoubleBluff(ctx: ClueContext, id: Identity, looksDirect: Boolean, thi
 		state.deck(o).id().orElse:
 			Option.when(game.future(o).length == 1)(game.future(o).head)
 
-	def hasPromptFor(p: Int, reqId: Identity, connected: FastBitSet) =
-		p != receiver &&
+	def hasPromptFor(p: Int, reqId: Identity, connected: FastBitSet, isDirect: Boolean = looksDirect) =
+		!(p == receiver && isDirect) &&
 		game.common.findPrompt(game, p, reqId, connected, ignore.union(state.hands(p).filter(!prev.state.deck(_).clued)))
 			.exists(!rainbowMismatch(prev, game, action, reqId, _))
 
@@ -963,10 +963,31 @@ def connectDoubleBluff(ctx: ClueContext, id: Identity, looksDirect: Boolean, thi
 
 	(bobFinesse, cathyFinesse) match
 		case (Some(bobOrder), Some(cathyOrder)) if bobOrder != cathyOrder =>
+			// By Cathy's Truth Principle, if Bob's blind-play connects (b1 == nextId), Cathy won't blind-play if next2Id
+			// is already known, visible/promptable in another player's hand, or promptable in Cathy's hand.
+			lazy val cathyWaitsOrPrompts: Boolean =
+				id.rank > nextId.rank + 1 && {
+					val next2Id = Identity(id.suitIndex, nextId.rank + 1)
+					val connected1 = connected.incl(bobOrder)
+					val ctx1 = ctx.copy(game = game.withState(_.withPlay(nextId)))
+					val looksDirect1 = looksDirect && (
+						(clue.kind == ClueKind.Colour && game.common.thoughts(focus).possible.contains(next2Id)) ||
+						positional.isDefined ||
+						bob == receiver
+					)
+					val checkConnCtx1 = checkConnCtx.copy(looksDirect = looksDirect1, connected = connected1)
+
+					hasPromptFor(cathy, next2Id, connected1, looksDirect1) ||
+					findKnownConn(ctx1, next2Id, id, ignore.union(connected1), ConnectOpts(findOwn = findOwn)).isDefined ||
+					(0 until state.numPlayers).exists: p =>
+						p != giver && p != cathy &&
+						findSingleConn(ctx1, p, next2Id, checkConnCtx1, ConnectOpts(assumeTruth = true)).isDefined
+				}
+
 			def validPair(b1: Identity, b2: Identity): Boolean =
 				state.isPlayable(b1) &&
 				!state.isInverted(b1) &&
-				!(b1 == nextId && id.rank > nextId.rank + 1 && hasPromptFor(cathy, Identity(id.suitIndex, nextId.rank + 1), connected.incl(bobOrder))) && {
+				!(b1 == nextId && cathyWaitsOrPrompts) && {
 					val s1 = state.withPlay(b1)
 					s1.isPlayable(b2) &&
 					!state.isInverted(b2) &&
