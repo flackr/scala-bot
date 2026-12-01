@@ -3,7 +3,7 @@ package tests.hgroup.level16
 import cats.effect.unsafe.implicits.global
 
 import scala_bot.basics._
-import scala_bot.test.{fullyKnown, hasInfs, hasStatus, Player, preClue, setup, takeTurn}, Player._
+import scala_bot.test.{fullyKnown, hasInfs, hasStatus, Player, preClue, setup, takeTurn, TestVariant}, Player._
 import scala_bot.hgroup.HGroup
 
 import scala_bot.utils.{pipe, tap}
@@ -970,3 +970,36 @@ class UnknownDupeDischarge extends munit.FunSuite:
 			uddAction == PerformAction.Rank(Cathy.ordinal, 3),
 			s"Expected UDD clue (red or 3 to Cathy), got $uddAction"
 		)
+
+class Ambiguity extends munit.FunSuite:
+	override def beforeAll() = Logger.setLevel(LogLevel.Off)
+
+	test("identifies inference based on the responding play"):
+		val game = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b2", "p3", "y4", "g4"),
+			Vector("g5", "y5", "p1", "r1"),
+			Vector("p2", "y1", "g1", "g3")
+		),
+			starting = Cathy,
+			playStacks = Some(Vector(1, 0, 0, 0, 1)),
+			discarded = Vector("r4")
+		)
+		.pipe(takeTurn("Cathy clues red to Alice (slot 3)"))
+		hasInfs(game, None, Alice, 3, Vector("r1", "r2", "r3", "r4", "r5"))
+
+		// If Donald discards, this must be a direct play clue.
+		val discard = takeTurn("Donald discards g3", "b4")(game)
+		hasInfs(discard, None, Alice, 3, Vector("r2"))
+
+		// If Donald plays his first slot, it must be a bluff (1-away r3 or critical r4).
+		val bluff = takeTurn("Donald plays p2", "b4")(game)
+		hasInfs(bluff, None, Alice, 3, Vector("r3", "r4"))
+
+		// If Donald plays his second slot, it must be a 5 ejection.
+		val ejection = takeTurn("Donald plays y1", "b4")(game)
+		hasInfs(ejection, None, Alice, 3, Vector("r5"))
+
+		// If Donald plays his third slot, it must be unknown trash.
+		val utd = takeTurn("Donald plays g1", "b4")(game)
+		hasInfs(utd, None, Alice, 3, Vector("r1"))
