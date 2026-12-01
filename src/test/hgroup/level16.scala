@@ -205,10 +205,10 @@ class FiveColorEjection extends munit.FunSuite:
 		assertEquals(chopMoved5.lastMove, Some(ClueInterp.Play))
 		hasStatus(chopMoved5, Bob, 2, CardStatus.Bluffed)
 
-	test("skips clued and chop-moved cards in Bob's hand when locating 2FP"):
+	test("skips clued cards (but not chop-moved cards) in Bob's hand when locating 2FP"):
 		val game = setup(HGroup.atLevel(16), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
-			Vector("y3", "p3", "g3", "b1", "b4"),
+			Vector("y3", "p3", "b1", "g3", "b4"),
 			Vector("r5", "g4", "y4", "p4", "b3")
 		),
 			init = g =>
@@ -218,8 +218,22 @@ class FiveColorEjection extends munit.FunSuite:
 		.pipe(takeTurn("Alice clues red to Cathy"))
 
 		assertEquals(game.lastMove, Some(ClueInterp.Play))
-		hasStatus(game, Bob, 3, CardStatus.None)
-		hasStatus(game, Bob, 4, CardStatus.Bluffed)
+		hasStatus(game, Bob, 2, CardStatus.ChopMoved)
+		hasStatus(game, Bob, 3, CardStatus.Bluffed)
+
+		val ejectCm = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("y3", "p3", "b1", "g3", "b4"),
+			Vector("r5", "g4", "y4", "p4", "b3")
+		),
+			init = g =>
+				val g1 = preClue(Bob, 1, Seq("yellow"))(g)
+				g1.withMeta(g1.state.hands(Bob.ordinal)(2))(_.copy(status = CardStatus.ChopMoved))
+		)
+		.pipe(takeTurn("Alice clues red to Cathy"))
+
+		assertEquals(ejectCm.lastMove, Some(ClueInterp.Play))
+		hasStatus(ejectCm, Bob, 3, CardStatus.Bluffed)
 
 	test("doesn't assume 5CE for duplicate playable"):
 		// Receiving: Donald's 2FP (r1) duplicates Alice's finessed r1, so it cannot be a 5CE.
@@ -561,6 +575,27 @@ class UnknownTrashDischarge extends munit.FunSuite:
 		hasStatus(game, Alice, 1, CardStatus.Finessed)
 		hasInfs(game, None, Alice, 1, Vector("r2"))
 		hasInfs(game, None, Alice, 3, Vector("r3"))
+
+	test("recognizes a UTD on a chop moved slot"):
+		val game = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g3", "b3", "g4", "p3"),
+			Vector("y3", "r1", "p3", "b4"),
+			Vector("r5", "g1", "g4", "r4")
+		),
+			starting = Cathy,
+			playStacks = Some(Vector(1, 1, 2, 1, 0)),
+			discarded = Vector("y4", "b4"),
+			init =
+				preClue[HGroup](Alice, 4, Seq("green"))
+		)
+		.pipe(takeTurn("Cathy clues 3 to Alice (slot 4)"))
+		.tap: g =>
+			hasStatus(g, Alice, 3, CardStatus.ChopMoved)
+		.pipe(takeTurn("Donald clues red to Cathy"))
+
+		// Unknown trash discharge on slot 3.
+		hasStatus(game, Alice, 3, CardStatus.Bluffed)
 
 class UnknownDupeDischarge extends munit.FunSuite:
 	override def beforeAll() = Logger.setLevel(LogLevel.Off)

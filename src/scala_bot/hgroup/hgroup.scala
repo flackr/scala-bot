@@ -289,7 +289,6 @@ case class HGroup(
 			val status = this.meta(o).status
 
 			!card.clued &&
-			!this.meta(o).cm &&
 			!connected.contains(o) &&
 			(status != CardStatus.Finessed || this.xmeta(o).fStatus.contains(FStatus.PossiblyOn(state.ourPlayerIndex)))
 
