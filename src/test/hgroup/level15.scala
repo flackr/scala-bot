@@ -3,7 +3,7 @@ package tests.hgroup.level15
 import cats.effect.unsafe.implicits.global
 
 import scala_bot.basics._
-import scala_bot.test.{hasInfs, hasStatus, Player, preClue, setup, takeTurn}, Player._
+import scala_bot.test.{hasInfs, hasStatus, Player, fullyKnown, preClue, setup, takeTurn}, Player._
 import scala_bot.hgroup.HGroup
 
 import scala_bot.utils.{pipe, tap}
@@ -618,6 +618,25 @@ class PrinciplesAndRestrictions extends munit.FunSuite:
 		.pipe(takeTurn("Bob plays r1", "p2"))
 
 		hasInfs(game, None, Alice, 1, Vector("r4"))
+
+	test("assumes prompt over double bluff"):
+		val game = setup(HGroup.atLevel(15), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("p4", "g1", "p2", "p5"),
+			Vector("b2", "p2", "y3", "y2"),
+			Vector("p1", "y5", "g2", "r2"),
+		),
+			starting = Cathy,
+			init =
+				preClue[HGroup](Bob, 3, Seq("purple")) andThen
+				fullyKnown(Bob, 4, "p5")
+		)
+		.pipe(takeTurn("Cathy clues 5 to Bob"))
+		.pipe(takeTurn("Donald plays p1", "y4"))
+
+		hasInfs(game, None, Alice, 1, Vector("p3"))
+		hasInfs(game, None, Bob, 3, Vector("p2"))
+		hasInfs(game, None, Bob, 1, Vector("p4"))
 
 	test("giver does not give a double bluff that violates bobs truth principle"):
 		val game = setup(HGroup.atLevel(15), Vector(
