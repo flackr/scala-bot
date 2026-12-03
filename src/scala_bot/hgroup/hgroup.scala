@@ -270,6 +270,7 @@ case class HGroup(
 			!card.clued &&
 			!this.meta(o).cm &&
 			!connected.contains(o) &&
+			status != CardStatus.CalledToPlay &&
 			status != CardStatus.Sarcastic &&
 			status != CardStatus.GDInverted &&
 			(status != CardStatus.Finessed || this.xmeta(o).fStatus.contains(FStatus.PossiblyOn(state.ourPlayerIndex)))
@@ -283,6 +284,7 @@ case class HGroup(
 
 			!card.clued &&
 			!connected.contains(o) &&
+			status != CardStatus.CalledToPlay &&
 			status != CardStatus.Sarcastic &&
 			status != CardStatus.GDInverted && {
 				if level < Level.IntermediateFinesses then
@@ -301,6 +303,7 @@ case class HGroup(
 			!card.clued &&
 			!connected.contains(o) &&
 			(status != CardStatus.Finessed || this.xmeta(o).fStatus.contains(FStatus.PossiblyOn(state.ourPlayerIndex))) &&
+			status != CardStatus.CalledToPlay &&
 			status != CardStatus.GentlemansDiscard &&
 			status != CardStatus.Sarcastic &&
 			status != CardStatus.GDInverted
@@ -538,6 +541,7 @@ case class HGroup(
 			val focusCard = state.deck(focus)
 
 			meta(focus).status != CardStatus.Finessed &&
+			meta(focus).status != CardStatus.CalledToPlay &&
 			!focusCard.clued &&
 			focusCard.id().exists(state.isUseful) && {
 				val focusId = focusCard.id().get
@@ -581,6 +585,7 @@ case class HGroup(
 			val focusCard = state.deck(focus)
 
 			meta(focus).status != CardStatus.Finessed &&
+			meta(focus).status != CardStatus.CalledToPlay &&
 			!focusCard.clued &&
 			focusCard.id().exists(state.isUseful) && {
 				val focusId = focusCard.id().get
