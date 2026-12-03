@@ -698,7 +698,7 @@ def connect(ctx: ClueContext, id: Identity, looksDirect: Boolean, thinksStall: F
 				!game.players(receiver).thoughts(focus).possible.contains(id) ||
 				// Newly touching a visible dupe
 				(!prev.isTouched(focus) && visibleFind(state, prev.players(giver), id, infer = true, excludeOrder = focus).exists(prev.isTouched)) ||
-				symmetricConns(game, conns) ||
+				hasSymmetricConn(game, conns) ||
 				conns.exists(c => prev.provingTrash(c.order, giver))
 
 			val finalizedConns = finalizeConns(conns, givenByUs = giver == state.ourPlayerIndex)
@@ -886,7 +886,7 @@ def connect5ColorEjection(ctx: ClueContext, id: Identity, looksDirect: Boolean, 
 				val symmetric = !state.deck(focus).matches(id, assume = receiver == state.ourPlayerIndex) ||
 					!game.players(receiver).thoughts(focus).possible.contains(id) ||
 					(!prev.isTouched(focus) && visibleFind(state, prev.players(giver), id, infer = true, excludeOrder = focus).exists(prev.isTouched)) ||
-					symmetricConns(game, conns) ||
+					hasSymmetricConn(game, conns) ||
 					conns.exists(c => prev.provingTrash(c.order, giver))
 
 				Log.info(s"found 5 color ejection: ${state.logConns(conns, id)}${if symmetric then " (symmetric)" else ""}")
@@ -1026,7 +1026,7 @@ def connectDoubleBluff(ctx: ClueContext, id: Identity, looksDirect: Boolean, thi
 				val symmetric = !state.deck(focus).matches(id, assume = receiver == state.ourPlayerIndex) ||
 					!game.players(receiver).thoughts(focus).possible.contains(id) ||
 					(!prev.isTouched(focus) && visibleFind(state, prev.players(giver), id, infer = true, excludeOrder = focus).exists(prev.isTouched)) ||
-					symmetricConns(game, conns) ||
+					hasSymmetricConn(game, conns) ||
 					conns.exists(c => prev.provingTrash(c.order, giver))
 
 				Log.info(s"found double bluff connections: ${state.logConns(conns, id)}${if symmetric then " (symmetric)" else ""}")
@@ -1034,7 +1034,7 @@ def connectDoubleBluff(ctx: ClueContext, id: Identity, looksDirect: Boolean, thi
 
 		case _ => Nil
 
-def symmetricConns(game: HGroup, conns: Seq[Connection]): Boolean =
+def hasSymmetricConn(game: HGroup, conns: Seq[Connection]): Boolean =
 	val state = game.state
 	def matchesIds(order: Int, ids: List[Identity]) =
 		state.deck(order).id() match
@@ -1108,18 +1108,20 @@ def findTrashFinesses(ctx: ClueContext, connections: List[Connection], ambiguous
 	val tfConnections = finalizeConns(connections, givenByUs = giver == state.ourPlayerIndex)
 
 	def trashWithReverse(revConns: List[Connection]) =
-		val revFinesses = revConns.collect { case f: FinesseConn => f }
-		focusThoughts.possible.filter: id =>
-			state.isBasicTrash(id) ||
-			revFinesses.exists(_.ids.contains(id))
+		val revFinesseIds = revConns.foldLeft(IdentitySet.empty): (a, c) =>
+			c match
+				case f: FinesseConn => a.union(f.ids)
+				case _ => a
+
+		focusThoughts.possible.intersect(state.trashSet.union(revFinesseIds))
 
 	val validReverse = !tfConnections.exists(_.isPossiblyBluff) && {
 		val revTrash = trashWithReverse(tfConnections)
 
-		// 2. The target knows their card must either be trash or match a reverse finesse play, or
+		// The target knows their card must either be trash or match a reverse finesse play, or
 		val cardMatchesLastPlay = focusThoughts.possible.forall(revTrash.contains)
 
-		// 3. There is only one playable card and we might have it in our hand.
+		// there is only one playable card and we might have it in our hand.
 		lazy val playableIds = focusThoughts.inferred.filter: id =>
 			!revTrash.contains(id) &&
 			!tfConnections.exists(conn => conn.ids.length == 1 && conn.ids.head == id)
@@ -1141,7 +1143,7 @@ def findTrashFinesses(ctx: ClueContext, connections: List[Connection], ambiguous
 	if possibleTrash.isEmpty then
 		return Nil
 
-	val symmetric = !state.deck(focus).id().forall(possibleTrash.contains) || symmetricConns(game, tfConnections)
+	val symmetric = !state.deck(focus).id().forall(possibleTrash.contains) || hasSymmetricConn(game, tfConnections)
 
 	Log.info(s"found possible trash finesse: ${state.logConns(tfConnections)} -> [${possibleTrash.fmt(state)}]${if symmetric then " (symmetric)" else ""}${if ambiguous then " (ambiguous)" else ""}")
 	List(FocusPossibility(possibleTrash, tfConnections, ClueInterp.Play, symmetric = symmetric, ambiguous = ambiguous, trashFinesse = true, needsBlindPlay = !validReverse))
@@ -1164,7 +1166,7 @@ def connectTrashFinesses(ctx: ClueContext, looksDirect: Boolean, thinksStall: Fa
 		isTrashClue(prev, game, action, focus) ||
 		hasUsefulNewlyCluedNonFocus ||
 		(usefulIds.length == 1 && state.isCritical(usefulIds.head)) ||
-		(savePoss.nonEmpty && !common.thoughts(focus).possible.exists(state.isBasicTrash))
+		(savePoss.nonEmpty && common.thoughts(focus).possible.intersect(state.trashSet).isEmpty)
 	then
 		return Nil
 
@@ -1186,24 +1188,24 @@ def connectTrashFinesses(ctx: ClueContext, looksDirect: Boolean, thinksStall: Fa
 		val bobMatchesTarget = game.findFinesse(bob, FastBitSet.single(focus), state.heldOrders.filter(prev.provingTrash(_, giver)))
 			.flatMap(state.deck(_).id())
 			.exists(targetIds.contains)
-		var foundBluff = false
 
-		targetIds.flatMap: id =>
-			val fps = connect(ctx, id, looksDirect, thinksStall, assumeTruth = bobMatchesTarget || foundBluff, forTrashFinesse = true)
-			if fps.exists(_.isBluff) then foundBluff = true
-			fps
-	else if giver != state.ourPlayerIndex && receiver != state.ourPlayerIndex && state.deck(focus).id().exists(state.isBasicTrash) && common.thoughts(focus).possible.exists(!state.isBasicTrash(_)) then
+		targetIds.foldLeft((List.empty[FocusPossibility], bobMatchesTarget)):
+			case ((acc, skipBluff), id) =>
+				val fps = connect(ctx, id, looksDirect, thinksStall, assumeTruth = skipBluff, forTrashFinesse = true)
+				(acc ++ fps, skipBluff || fps.exists(_.isBluff))
+		._1
+	else if giver != state.ourPlayerIndex && receiver != state.ourPlayerIndex && state.deck(focus).id().exists(state.isBasicTrash) && common.thoughts(focus).possible.difference(state.trashSet).nonEmpty then
 		game.findFinesse(state.ourPlayerIndex) match
 			case None => Nil
 			case Some(ownFinesse) =>
 				val possibleBluff = !preferOwn &&
 					state.nextPlayerIndex(giver) == state.ourPlayerIndex &&
 					!prev.isBlindPlaying(ownFinesse) &&
-					!common.thoughts(focus).possible.exists(id => !state.isBasicTrash(id) && !state.isPlayable(id))
+					common.thoughts(focus).possible.difference(state.trashSet.union(state.playableSet)).isEmpty
 
 				if possibleBluff then
-					val bluffableIds = common.thoughts(ownFinesse).possible.filter(state.isPlayable)
-					val trashIds = common.thoughts(focus).possible.filter(state.isBasicTrash)
+					val bluffableIds = common.thoughts(ownFinesse).possible.intersect(state.playableSet)
+					val trashIds = common.thoughts(focus).possible.intersect(state.trashSet)
 					if bluffableIds.nonEmpty then
 						val conn = FinesseConn(state.ourPlayerIndex, ownFinesse, bluffableIds.toList, FinesseKind.Bluff)
 						List(FocusPossibility(trashIds, List(conn), ClueInterp.Play, trashFinesse = true, needsBlindPlay = true))
@@ -1372,7 +1374,7 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 					else
 						val symmetric = !state.deck(focus).id().forall(dischargeIds.contains) ||
 							game.players(receiver).thoughts(focus).possible.intersect(dischargeIds).isEmpty ||
-							symmetricConns(game, conns) ||
+							hasSymmetricConn(game, conns) ||
 							conns.exists(c => prev.provingTrash(c.order, giver))
 
 						Log.info(s"found discharge connections: ${state.logConns(conns)} -> [${dischargeIds.fmt(state)}]${if symmetric then " (symmetric)" else ""}")
