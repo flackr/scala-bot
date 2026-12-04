@@ -515,8 +515,9 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 	val trashPush = interp == ClueInterp.Play && positional.contains(Positional.TrashPush)
 
 	game.withThought(focus): t =>
-		val extraIds = (trashFps ++ dischargeFps).foldLeft(IdentitySet.empty)((a, fp) => a.union(fp.ids))
-		val simplestIds = simplestFps.foldLeft(IdentitySet.empty)((a, fp) => a.union(fp.ids))
+		val activeFps = if trueFp.exists(!_.discharge) then simplestFps.filterNot(fp => fp.discharge && fp.symmetric) else simplestFps
+		val extraIds = activeFps.filter(fp => fp.trashFinesse || fp.discharge).foldLeft(IdentitySet.empty)((a, fp) => a.union(fp.ids))
+		val simplestIds = activeFps.foldLeft(IdentitySet.empty)((a, fp) => a.union(fp.ids))
 		val newInferred = t.inferred.union(extraIds).intersect(simplestIds)
 			// If a non-finesse connection exists, the focus can't be a copy of it
 			.filter: i =>

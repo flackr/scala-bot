@@ -1293,6 +1293,13 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 			}
 		)
 
+	val isPlayableDupe = receiver != state.ourPlayerIndex && !thinksClueIsStall(bob) && state.deck(focus).id().exists: focusId =>
+		!state.isInverted(focusId) &&
+		!state.isBasicTrash(focusId) &&
+		uddAllowed &&
+		state.isPlayable(focusId) &&
+		state.hands(receiver).exists(o => o != focus && game.isTouched(o) && state.deck(o).matches(focusId))
+
 	val actualDischarge = receiver != state.ourPlayerIndex && !thinksClueIsStall(bob) && state.deck(focus).id().exists: focusId =>
 		!state.isInverted(focusId) && (
 			(state.isBasicTrash(focusId) && (hasUsefulNewlyCluedNonFocus || hasUnplayableUsefulInEmpathy)) || (
@@ -1303,7 +1310,11 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 			)
 		)
 
-	if (receiver != state.ourPlayerIndex && !actualDischarge) || thinksClueIsStall(bob) || bluffInterferes(game, giver, bob) then
+	// Non-reacting players still entertain a speculative UDD even when Bob sees no alternative clue
+	// (e.g. at 8 clues or DDA), since Bob's 3FP blind-play proves whether it is a UDD or not.
+	val speculativeUdd = isPlayableDupe && forcedPlayableDupe && bob != state.ourPlayerIndex
+
+	if (receiver != state.ourPlayerIndex && !actualDischarge && !speculativeUdd) || thinksClueIsStall(bob) || bluffInterferes(game, giver, bob) then
 		return (actualDischarge, Nil)
 
 	def resetFinesse(o: Int) =
@@ -1351,7 +1362,7 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 							!state.isBasicTrash(id) &&
 							!state.isCritical(id) &&
 							!state.isInverted(id) &&
-							!(state.isPlayable(id) && forcedPlayableDupe) &&
+							!(bob == state.ourPlayerIndex && state.isPlayable(id) && forcedPlayableDupe) &&
 							state.hands(receiver).exists: o =>
 								o != focus &&
 								game.isTouched(o) &&
@@ -1369,7 +1380,9 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 					if dischargeIds.isEmpty then
 						(actualDischarge, Nil)
 					else
-						val symmetric = !state.deck(focus).id().forall(dischargeIds.contains) ||
+						val symmetric = speculativeUdd ||
+							(receiver == state.ourPlayerIndex && forcedPlayableDupe && dischargeIds.difference(state.playableSet).isEmpty) ||
+							!state.deck(focus).id().forall(dischargeIds.contains) ||
 							game.players(receiver).thoughts(focus).possible.intersect(dischargeIds).isEmpty ||
 							hasSymmetricConn(game, conns) ||
 							conns.exists(c => prev.provingTrash(c.order, giver))

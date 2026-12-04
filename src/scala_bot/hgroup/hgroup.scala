@@ -1152,11 +1152,13 @@ object HGroup:
 		override def cleanHypo(game: HGroup) =
 			game.waiting.foldLeft(game): (acc, wc) =>
 				if !wc.symmetric then acc else
-					revert(acc, wc.focus, wc.inferences.toList).pipe: g =>
-						g.copy(
-							players = g.players.map:
-								_.withThought(wc.focus)(t => t.copy(inferred = t.inferred.difference(wc.inferences)))
-						)
+					val remInfs = wc.inferences.difference(wc.keepInfs)
+					if remInfs.isEmpty then acc else
+						revert(acc, wc.focus, remInfs.toList).pipe: g =>
+							g.copy(
+								players = g.players.map:
+									_.withThought(wc.focus)(t => t.copy(inferred = t.inferred.difference(remInfs)))
+							)
 
 		override def refreshAfterPlay(prev: HGroup, game: HGroup, action: PlayAction) =
 			refreshWCs(prev, game, action, elim = false, hypo = Some(-1))

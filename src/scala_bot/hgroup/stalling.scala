@@ -122,57 +122,59 @@ def alternativeClue(ctx: ClueContext, severity: Int, maxStall: Int) =
 	val ClueContext(prev, game, action, _) = ctx
 	val ClueAction(giver, receiver, _, clue) = action
 	val state = game.state
+	val prevState = prev.state
 	val origClue = Clue(clue.kind, clue.value, receiver)
 	val origFocus = ctx.focusResult.focus
 
 	var foundFPE: Option[Identity] = None
 
 	def satisfied(hypo: HGroup, hypoAction: ClueAction, focus: Int) =
-		val (badTouch, _, _) = badTouchResult(game, hypo, hypoAction)
-		val (_, playables) = playablesResult(game, hypo)
+		val (badTouch, _, _) = badTouchResult(prev, hypo, hypoAction)
+		val (_, playables) = playablesResult(prev, hypo)
 
-		val focusId = state.deck(focus).id().get
+		val focusId = prevState.deck(focus).id().get
 
 		hypo.lastMove.get.matchesP:
 			case ClueInterp.Play =>
-				playables.exists(!state.deck(_).clued) &&
+				playables.exists(!prevState.deck(_).clued) &&
 				badTouch.isEmpty &&
+				!hypo.waiting.exists(wc => wc.turn == prevState.turnCount && wc.discharge) &&
 				// Can't expect them to clue a possible clued dupe in their hand or our hand
-				!playables.forall(state.deck(_).id().exists: id =>
-					(state.hands(giver) ++ state.ourHand).exists: o =>
-						game.isTouched(o) && game.players(giver).thoughts(o).inferred.contains(id)
+				!playables.forall(prevState.deck(_).id().exists: id =>
+					(prevState.hands(giver) ++ prevState.ourHand).exists: o =>
+						prev.isTouched(o) && prev.players(giver).thoughts(o).inferred.contains(id)
 				) &&
-				!game.findFinesse(hypoAction.receiver).exists: finesse =>
+				!prev.findFinesse(hypoAction.receiver).exists: finesse =>
 					val fpe =
-						hypoAction.receiver != state.nextPlayerIndex(giver) &&	// Can't be Bob's finesse pos, since no one can finesse it
-						game.level >= Level.Stalling &&
+						hypoAction.receiver != prevState.nextPlayerIndex(giver) &&	// Can't be Bob's finesse pos, since no one can finesse it
+						prev.level >= Level.Stalling &&
 						maxStall == 0 &&		// Must have been a 5 Stall
 						playables.contains(finesse) &&
 						state.clueTokens > 1
 
 					fpe &&
-					state.deck(finesse).id().exists: finesseId =>
+					prevState.deck(finesse).id().exists: finesseId =>
 						foundFPE match
 							case Some(id) if id != finesseId =>
 								Log.info(s"found FPE previously, not allowing FPE on ${hypoAction.receiver}")
 								false
 							case Some(_) => true	// Same id
 							case _ =>
-								Log.info(s"FPE on ${state.names(hypoAction.receiver)}'s ${state.logId(finesseId)}")
+								Log.info(s"FPE on ${prevState.names(hypoAction.receiver)}'s ${prevState.logId(finesseId)}")
 								foundFPE = Some(finesseId)
 								true
 
 			case ClueInterp.PlayLooksSave =>
 				badTouch.isEmpty &&
 				// Can't expect them to clue a possible clued dupe in their hand or our hand
-				!(state.hands(giver) ++ state.ourHand).exists: o =>
-					game.isTouched(o) && game.players(giver).thoughts(o).inferred.contains(focusId)
+				!(prevState.hands(giver) ++ prevState.ourHand).exists: o =>
+					prev.isTouched(o) && prev.players(giver).thoughts(o).inferred.contains(focusId)
 
 			case ClueInterp.Save =>
-				state.isCritical(focusId) || {
+				prevState.isCritical(focusId) || {
 					focusId.rank == 2 &&
-					visibleFind(state, game.players(giver), focusId, infer = true, excludeOrder = focus).isEmpty &&
-					dupeResponsibility(game, focusId, action.receiver).contains(giver)
+					visibleFind(prevState, prev.players(giver), focusId, infer = true, excludeOrder = focus).isEmpty &&
+					dupeResponsibility(prev, focusId, hypoAction.receiver).contains(giver)
 				}
 
 			case ClueInterp.Stall =>
@@ -210,7 +212,7 @@ def alternativeClue(ctx: ClueContext, severity: Int, maxStall: Int) =
 			yield
 				Log.info(s"found alt clue ${clue.fmt(state)} ${hypo.lastMove.get}")
 				val newWCs = hypo.waiting.filter: wc =>
-					wc.turn == hypo.state.turnCount &&
+					wc.turn == prevState.turnCount &&
 					wc.connections.forall: conn =>
 						// Only count valid wcs based on the new info we have
 						conn.ids.exists(game.common.thoughts(conn.order).possible.contains)

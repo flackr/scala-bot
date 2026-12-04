@@ -621,7 +621,8 @@ class UnknownDupeDischarge extends munit.FunSuite:
 		hasInfs(obs, None, Cathy, 3, Vector("r4"))
 		hasInfs(obs, None, Cathy, 2, Vector("r2"))
 
-		// Receiving as Alice (at 7 clues so playable r1 is also a UDD candidate; at 8 clues r1 is excluded!)
+		// Receiving as Alice at 8 clues: Alice cannot see her own hand (which could contain an alternative clue
+		// visible to Cathy), so playable r1 remains a UDD candidate once Cathy blind-plays 3FP.
 		val recv8 = setup(HGroup.atLevel(16), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
 			Vector("g3", "p3", "y4", "b4", "g4"),
@@ -632,7 +633,8 @@ class UnknownDupeDischarge extends munit.FunSuite:
 		.pipe(takeTurn("Bob clues red to Alice (slots 1,2,3)"))
 		.pipe(takeTurn("Cathy plays b1", "p4"))
 
-		hasInfs(recv8, None, Alice, 1, Vector("r2", "r3", "r4"))
+		hasInfs(recv8, None, Alice, 1, Vector("r1", "r2", "r3", "r4"))
+		hasStatus(recv8, Alice, 1, CardStatus.CalledToDiscard)
 
 		val recv = setup(HGroup.atLevel(16), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
@@ -753,6 +755,69 @@ class UnknownDupeDischarge extends munit.FunSuite:
 		.pipe(takeTurn("Alice plays r1 (slot 3)"))
 
 		hasStatus(eightClues, Bob, 1, CardStatus.CalledToDiscard)
+
+	test("target and observers entertain playable-dupe UDD at 8 clues when 3FP blind-plays"):
+		// Receiving as target (Alice) at 8 clues: Bob clues 1 to Alice (slots 2,4).
+		// Even though Alice sees no non-self alternative clue visible to Cathy (only Cathy's g1),
+		// Cathy could see an alternative in Alice's hand, and Cathy's 3FP blind-play proves the UDD.
+		val recv = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r3", "r3", "p1", "b1"),
+			Vector("b4", "p3", "g1", "r4"),
+			Vector("g2", "p4", "y3", "y4")
+		),
+			starting = Bob,
+			clueTokens = 8
+		)
+		.pipe(takeTurn("Bob clues 1 to Alice (slots 2,4)"))
+		.tap: g =>
+			// Before Cathy acts, Cathy is not assumed bluffed and Alice's focus is not yet CalledToDiscard.
+			hasStatus(g, Cathy, 3, CardStatus.None)
+			hasStatus(g, Alice, 4, CardStatus.None)
+
+		// If Cathy blind-plays 3FP (g1), Alice confirms the UDD and marks slot 4 (focus) as CalledToDiscard.
+		val confirmed = recv.pipe(takeTurn("Cathy plays g1", "y1"))
+		hasStatus(confirmed, Alice, 4, CardStatus.CalledToDiscard)
+		assertEquals(confirmed.xmeta(confirmed.state.hands(Alice.ordinal)(3)).discharged, Some(1))
+
+		// If Cathy does not blind-play 3FP, Alice falls back to normal playable 1s.
+		val declined = recv.pipe(takeTurn("Cathy clues 1 to Bob"))
+		hasStatus(declined, Alice, 4, CardStatus.None)
+		hasInfs(declined, None, Alice, 4, Vector("r1", "y1", "g1", "b1", "p1"))
+
+		// Observing as Donald (not the reacting player) at 8 clues: Bob is not forced to blind-play,
+		// but if Bob does blind-play 3FP, Donald stays in sync and confirms the UDD.
+		val obs = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("p2", "r1", "p2", "r1"),
+			Vector("r3", "r3", "p1", "b1"),
+			Vector("b4", "p3", "g1", "r4")
+		),
+			starting = Cathy,
+			clueTokens = 8
+		)
+		.pipe(takeTurn("Cathy clues 1 to Bob"))
+		.tap: g =>
+			hasStatus(g, Donald, 3, CardStatus.None)
+			hasStatus(g, Bob, 4, CardStatus.None)
+		.pipe(takeTurn("Donald plays g1", "y1"))
+
+		hasStatus(obs, Bob, 4, CardStatus.CalledToDiscard)
+
+		// Reacting player (Alice = 3FP) still requires seeing an alternative clue at 8 clues.
+		val reacting = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g2", "p4", "y3", "y4"),
+			Vector("p2", "r1", "p2", "r1"),
+			Vector("r3", "r3", "p1", "b1")
+		),
+			starting = Donald,
+			clueTokens = 8
+		)
+		.pipe(takeTurn("Donald clues 1 to Cathy"))
+
+		hasStatus(reacting, Alice, 3, CardStatus.None)
+		hasStatus(reacting, Cathy, 4, CardStatus.None)
 
 	test("discards focused chop card first ahead of left clued trash in UDD"):
 		val game = setup(HGroup.atLevel(16), Vector(
