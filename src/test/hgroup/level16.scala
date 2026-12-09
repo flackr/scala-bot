@@ -415,6 +415,84 @@ class UnknownTrashDischarge extends munit.FunSuite:
 
 		assertEquals(bad1TrashBluff.lastMove, Some(ClueInterp.Mistake))
 
+	test("uses 1FP trash bluff when the only unplayable useful card is visible in a 4th player's hand"):
+		// p3 on stack, Donald holds p5 (clued 5, not known purple): Alice (giver), Bob, and Cathy all see p5 in Donald's hand,
+		// so only p4 (playable) remains useful -> Level 14 1FP Trash Bluff on Bob, not Level 16 3FP UTD.
+		val asGiver = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g1", "y5", "p4", "p4"),
+			Vector("g3", "r3", "r4", "p2"),
+			Vector("r2", "y3", "g4", "p5")
+		),
+			playStacks = Some(Vector(1, 0, 0, 1, 3)),
+			discarded = Vector("p1", "p1"),
+			init = preClue[HGroup](Donald, 4, Seq("5"))
+		)
+		.pipe(takeTurn("Alice clues purple to Cathy"))
+
+		assertEquals(asGiver.lastMove, Some(ClueInterp.Play))
+		hasStatus(asGiver, Bob, 1, CardStatus.Bluffed)
+		hasStatus(asGiver, Bob, 3, CardStatus.None)
+		assert(asGiver.meta(asGiver.state.hands(Cathy.ordinal)(3)).trash)
+
+		// As Bob (reacting player): sees p5 in Cathy's hand (4th player), so blind-plays slot 1 (1FP Trash Bluff), not slot 3.
+		val asBob = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g3", "r3", "r4", "p2"),
+			Vector("r2", "y3", "g4", "p5"),
+			Vector("r5", "b3", "y4", "g4")
+		),
+			starting = Donald,
+			playStacks = Some(Vector(1, 0, 0, 1, 3)),
+			discarded = Vector("p1", "p1"),
+			init = preClue[HGroup](Cathy, 4, Seq("5"))
+		)
+		.pipe(takeTurn("Donald clues purple to Bob"))
+
+		assertEquals(asBob.lastMove, Some(ClueInterp.Play))
+		hasStatus(asBob, Alice, 1, CardStatus.Bluffed)
+		hasStatus(asBob, Alice, 3, CardStatus.None)
+		assertEquals(asBob.takeAction.unsafeRunSync(), PerformAction.Play(asBob.state.hands(Alice.ordinal)(0)))
+
+		// As 4th player holding p5 (clued 5): entertains both 1FP Trash Bluff and 3FP UTD, resolving cleanly on either play.
+		val asObserverBase = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r5", "b3", "y4", "g4"),
+			Vector("g1", "y5", "p4", "p4"),
+			Vector("g3", "r3", "p2", "r4")
+		),
+			starting = Bob,
+			playStacks = Some(Vector(1, 0, 0, 1, 3)),
+			discarded = Vector("p1", "p1"),
+			init = preClue[HGroup](Alice, 4, Seq("5"))
+		)
+		.pipe(takeTurn("Bob clues purple to Donald"))
+
+		// Branch 1: Cathy plays 1FP (g1) -> Trash Bluff confirmed, Donald's p2 stays trash and slot 4 stays chop moved.
+		val after1fp = asObserverBase.pipe(takeTurn("Cathy plays g1", "b4"))
+		assert(after1fp.meta(after1fp.state.hands(Donald.ordinal)(2)).trash)
+		hasStatus(after1fp, Donald, 4, CardStatus.ChopMoved)
+
+		// Branch 2: Cathy plays 3FP (p4) -> UTD confirmed, Donald's p2 is trash and slot 4 is NOT chop moved.
+		val after3fp = asObserverBase.pipe(takeTurn("Cathy plays p4 (slot 3)", "b4"))
+		assert(after3fp.meta(after3fp.state.hands(Donald.ordinal)(2)).trash)
+		hasStatus(after3fp, Donald, 4, CardStatus.None)
+
+	test("still uses 3FP UTD when the unplayable useful card is unknown in Bob's own hand"):
+		val game = setup(HGroup.atLevel(16), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("b1", "g3", "g1", "y4", "r5"),
+			Vector("g4", "r2", "y3", "p3", "b3")
+		),
+			playStacks = Some(Vector(3, 0, 0, 0, 0))
+		)
+		.pipe(takeTurn("Alice clues red to Cathy"))
+
+		// Bob cannot see his own unclued r5, so Bob will read this as a 3FP UTD (not a 1FP Trash Bluff).
+		assertEquals(game.lastMove, Some(ClueInterp.Play))
+		hasStatus(game, Bob, 1, CardStatus.None)
+		hasStatus(game, Bob, 3, CardStatus.Bluffed)
+
 	test("handles 2-for-1 color UTD touching trash focus + useful non-focus (guide unknown-trash-discharge-two-for-one)"):
 		// Observing as giver: symmetrically could be 2-for-1 UTD (r1) or 2-card UDD (r2/r3/r4), so focus is CalledToDiscard
 		val obs = setup(HGroup.atLevel(16), Vector(

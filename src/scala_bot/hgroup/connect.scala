@@ -1313,11 +1313,24 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 		if receiver != state.ourPlayerIndex then
 			orders.exists(o => o != focus && !prev.state.deck(o).clued && state.deck(o).id().exists(!state.isBasicTrash(_)))
 		else
-			orders.exists(o => o != focus && !prev.state.deck(o).clued && common.thoughts(o).possible.exists(!state.isBasicTrash(_)))
+			orders.exists(o => o != focus && !prev.state.deck(o).clued && game.players(receiver).thoughts(o).possible.difference(state.trashSet).nonEmpty)
+
+	val unplayableUsefulInEmpathy =
+		participantEmpathyPoss(game, action, focus).difference(state.trashSet.union(state.playableSet))
 
 	val hasUnplayableUsefulInEmpathy =
-		focusThought.possible.exists(i => !state.isBasicTrash(i) && !state.isPlayable(i)) &&
+		unplayableUsefulInEmpathy.nonEmpty &&
 		!rawTrashFocusPoss.exists(fp => !fp.isBluff && (!fp.symmetric || receiver == state.ourPlayerIndex))
+
+	// If we are a 4th/5th player (neither giver, bob, nor receiver) and every unplayable useful
+	// possibility could be hidden in our own hand, giver/bob/receiver may see it in our hand and
+	// treat this clue as a 1FP Trash Bluff rather than a 3FP UTD.
+	val speculativeUtd =
+		!hasUsefulNewlyCluedNonFocus &&
+		hasUnplayableUsefulInEmpathy &&
+		rawTrashFocusPoss.nonEmpty &&
+		state.deck(focus).id().exists(id => !state.isInverted(id) && state.isBasicTrash(id)) &&
+		explainedByOwnHand(game, action, focus, unplayableUsefulInEmpathy)
 
 	val uddAllowed =
 		!game.inEndgame &&
@@ -1342,7 +1355,7 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 
 	val actualDischarge = receiver != state.ourPlayerIndex && !thinksClueIsStall(bob) && state.deck(focus).id().exists: focusId =>
 		!state.isInverted(focusId) && (
-			(state.isBasicTrash(focusId) && (hasUsefulNewlyCluedNonFocus || hasUnplayableUsefulInEmpathy)) || (
+			(state.isBasicTrash(focusId) && (hasUsefulNewlyCluedNonFocus || (hasUnplayableUsefulInEmpathy && !speculativeUtd))) || (
 				!state.isBasicTrash(focusId) &&
 				uddAllowed &&
 				!(state.isPlayable(focusId) && forcedPlayableDupe) &&
@@ -1354,7 +1367,7 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 	// (e.g. at 8 clues or DDA), since Bob's 3FP blind-play proves whether it is a UDD or not.
 	val speculativeUdd = isPlayableDupe && forcedPlayableDupe && bob != state.ourPlayerIndex
 
-	if (receiver != state.ourPlayerIndex && !actualDischarge && !speculativeUdd) || thinksClueIsStall(bob) || bluffInterferes(game, giver, bob) then
+	if (receiver != state.ourPlayerIndex && !actualDischarge && !speculativeUdd && !speculativeUtd) || thinksClueIsStall(bob) || bluffInterferes(game, giver, bob) then
 		return (actualDischarge, Nil)
 
 	def resetFinesse(o: Int) =
@@ -1420,7 +1433,7 @@ def connectDischarge(ctx: ClueContext, rawTrashFocusPoss: Seq[FocusPossibility],
 					if dischargeIds.isEmpty then
 						(actualDischarge, Nil)
 					else
-						val symmetric = speculativeUdd ||
+						val symmetric = speculativeUdd || speculativeUtd ||
 							(receiver == state.ourPlayerIndex && forcedPlayableDupe && dischargeIds.difference(state.playableSet).isEmpty) ||
 							!state.deck(focus).id().forall(dischargeIds.contains) ||
 							game.players(receiver).thoughts(focus).possible.intersect(dischargeIds).isEmpty ||
