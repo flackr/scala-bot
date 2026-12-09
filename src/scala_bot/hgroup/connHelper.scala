@@ -528,7 +528,7 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 		Log.highlight(Console.CYAN, s"final infs [${newInferred.fmt(state)}] $focus")
 		t.copy(inferred = newInferred, infoLock = newInferred.toOpt)
 
-	.when(_ => trashFps.nonEmpty): g =>
+	.when(_ => trashFps.exists(fp => !fp.symmetric || receiver == state.ourPlayerIndex)): g =>
 		action.orders.foldLeft(g): (acc, o) =>
 			if prev.state.deck(o).clued then acc else
 				acc.withMeta(o)(_.copy(trash = true))

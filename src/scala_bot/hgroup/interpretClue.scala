@@ -302,9 +302,9 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 							!game.isBlindPlaying(c.order)		// A blind-playing card is still unknown
 				}
 
-			val ownFps =
+			val (baseSimplest, ownFps) =
 				if actualDischarge then
-					connectDischarge(ctx, rawTrashFocusPoss, thinksStall, findOwn = Some(state.ourPlayerIndex))._2
+					(simplest, connectDischarge(ctx, rawTrashFocusPoss, thinksStall, findOwn = Some(state.ourPlayerIndex))._2)
 				else
 					val normalOwnFps =
 						common.thoughts(focus).inferred.filter: inf =>
@@ -314,10 +314,18 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 						.flatMap:
 							connect(ctx, _, looksDirect, thinksStall, findOwn = Some(state.ourPlayerIndex))
 
-					val trashOwnFps = connectTrashFinesses(ctx, looksDirect, thinksStall, savePoss = effectiveSavePoss, findOwn = Some(state.ourPlayerIndex))
-					normalOwnFps ++ trashOwnFps
+					val hasTrueNormalOwn = normalOwnFps.exists(fp => !fp.symmetric && state.deck(focus).id().exists(fp.ids.contains))
+					val trashOwnFps =
+						if hasTrueNormalOwn && receiver != state.ourPlayerIndex then Nil
+						else connectTrashFinesses(ctx, looksDirect, thinksStall, savePoss = effectiveSavePoss, findOwn = Some(state.ourPlayerIndex))
+					val nextSimplest =
+						if hasTrueNormalOwn && receiver != state.ourPlayerIndex then
+							simplest.filterNot(fp => fp.trashFinesse && fp.symmetric)
+						else
+							simplest
+					(nextSimplest, normalOwnFps ++ trashOwnFps)
 
-			val filtered = filterFps(ctx, simplest ++ ownFps)
+			val filtered = filterFps(ctx, baseSimplest ++ ownFps)
 			val simplestOwn = occamsRazor(ctx, filtered, state.ourPlayerIndex, actualId = game.me.thoughts(focus).id())
 
 			if simplestOwn.isEmpty then

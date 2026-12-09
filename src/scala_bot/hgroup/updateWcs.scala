@@ -153,7 +153,7 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 		demoIds.get(wc.focus).isEmpty ||
 		demos.contains(wc) || (
 			game.level >= Level.DoubleBluffs &&
-			wc.ambiguousSelf &&
+			wc.ambiguousSelf && !wc.symmetric &&
 			wc.connections.headOption.exists(c => game.state.hands(c.reacting).contains(c.order)) &&
 			newWCs.exists(w => w != wc && w.focus == wc.focus && w.inferences.intersect(wc.inferences).nonEmpty && w.connections.exists(_.isBluff))
 		)
@@ -235,7 +235,7 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 			val allAmbiguousWcs = sameFocusWcs.filter(_.ambiguousSelf)
 
 			val (g2, newDisambiguated) =
-				if !hasNonWcInfs && allAmbiguousWcs.nonEmpty && sameFocusWcs.forall(wc => wc.symmetric || wc.ambiguousSelf) then
+				if !hasNonWcInfs && allAmbiguousWcs.exists(!_.symmetric) && sameFocusWcs.forall(wc => wc.symmetric || wc.ambiguousSelf) then
 					val turn = sameFocusWcs.head.turn
 					val action = currGame.state.actionList(turn).collectFirst { case a: ClueAction => a }.get
 
@@ -243,13 +243,12 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 						fpSimplicity(currGame.state, FocusPossibility(wc.inferences, wc.connections, ClueInterp.Play, symmetric = wc.symmetric, trashFinesse = wc.trashFinesse, needsBlindPlay = wc.needsBlindPlay, discharge = wc.discharge), wc.receiver, currGame.state.ourPlayerIndex)
 
 					val actualId = currGame.me.thoughts(focus).id()
-					val baseWcs = allAmbiguousWcs.filter(wc => actualId.forall(wc.inferences.contains))
+					val baseWcs = allAmbiguousWcs.filter(wc => !wc.symmetric && actualId.forall(wc.inferences.contains))
 					val ambiguousWcs =
 						if baseWcs.isEmpty then allAmbiguousWcs
 						else
 							val minSimp = baseWcs.map(wcSimp).min
 							allAmbiguousWcs.filter(wcSimp(_) <= minSimp)
-
 					Log.error(s"assigning previously-ambiguous connections on $focus to ${ambiguousWcs.map(w => s"[${w.inferences.fmt(g.state)}]")}")
 					val assigned = assignConns(currGame, action, ambiguousWcs.map(wc => FocusPossibility(wc.inferences, wc.connections, ClueInterp.Play, symmetric = wc.symmetric, trashFinesse = wc.trashFinesse, needsBlindPlay = wc.needsBlindPlay, discharge = wc.discharge)), focus, retroactive = true)
 						.withThought(focus): t =>
