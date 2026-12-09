@@ -239,6 +239,7 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 			c.reacting == state.nextPlayerIndex(giver) &&
 			normalFocusPoss.exists: nfp =>
 				nfp.isBluff &&
+				!explainedByOwnHand(game, action, focus, nfp.ids) &&
 				nfp.connections.count(_.isInstanceOf[FinesseConn]) == 1 &&
 				nfp.connections.headOption.exists(_.order == c.order)
 
