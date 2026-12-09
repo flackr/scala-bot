@@ -146,7 +146,7 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 		demoIds.get(wc.focus).isEmpty ||
 		demos.contains(wc) || (
 			game.level >= Level.DoubleBluffs &&
-			wc.ambiguousSelf &&
+			wc.ambiguousSelf && !wc.symmetric &&
 			wc.connections.headOption.exists(c => game.state.hands(c.reacting).contains(c.order)) &&
 			newWCs.exists(w => w != wc && w.focus == wc.focus && w.inferences.intersect(wc.inferences).nonEmpty && w.connections.exists(_.isBluff))
 		)
@@ -217,13 +217,12 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 			val sameFocusWcs = retainWCs.filter(_.focus == focus)
 
 			val (g2, newDisambiguated) =
-				if sameFocusWcs.nonEmpty && sameFocusWcs.forall(wc => wc.symmetric || wc.ambiguousSelf) then
+				val ambiguousWcs = sameFocusWcs.filter(wc => wc.ambiguousSelf && !wc.symmetric)
+				if ambiguousWcs.nonEmpty && sameFocusWcs.forall(wc => wc.symmetric || wc.ambiguousSelf) then
 					val turn = sameFocusWcs.head.turn
 					val action = currGame.state.actionList(turn).collectFirst { case a: ClueAction => a }.get
 
 					// TODO: Only write the next-simplest connections, not all of them?
-					val ambiguousWcs = sameFocusWcs.filter(_.ambiguousSelf)
-
 					Log.error(s"assigning previously-ambiguous connections on $focus to ${ambiguousWcs.map(w => s"[${w.inferences.fmt(g.state)}]")}")
 					val assigned = assignConns(currGame, action, ambiguousWcs.map(wc => FocusPossibility(wc.inferences, wc.connections, ClueInterp.Play, symmetric = wc.symmetric, trashFinesse = wc.trashFinesse, needsBlindPlay = wc.needsBlindPlay)), focus, retroactive = true)
 						.withThought(focus): t =>

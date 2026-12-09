@@ -298,10 +298,18 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 				.flatMap:
 					connect(ctx, _, looksDirect, thinksStall, findOwn = Some(state.ourPlayerIndex))
 
-			val trashOwnFps = connectTrashFinesses(ctx, looksDirect, thinksStall, savePoss = savePoss, findOwn = Some(state.ourPlayerIndex))
+			val hasTrueNormalOwn = normalOwnFps.exists(fp => !fp.symmetric && state.deck(focus).id().exists(fp.ids.contains))
+			val trashOwnFps =
+				if hasTrueNormalOwn && receiver != state.ourPlayerIndex then Nil
+				else connectTrashFinesses(ctx, looksDirect, thinksStall, savePoss = savePoss, findOwn = Some(state.ourPlayerIndex))
 			val ownFps = normalOwnFps ++ trashOwnFps
+			val baseSimplest =
+				if hasTrueNormalOwn && receiver != state.ourPlayerIndex then
+					simplest.filterNot(fp => fp.trashFinesse && fp.symmetric)
+				else
+					simplest
 
-			val filtered = filterFps(ctx, simplest ++ ownFps)
+			val filtered = filterFps(ctx, baseSimplest ++ ownFps)
 			val simplestOwn = occamsRazor(ctx, filtered, state.ourPlayerIndex, actualId = game.me.thoughts(focus).id())
 
 			if simplestOwn.isEmpty then

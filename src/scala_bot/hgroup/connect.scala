@@ -739,7 +739,7 @@ def connect(ctx: ClueContext, id: Identity, looksDirect: Boolean, thinksStall: F
 
 		def isUnseenSelfOnCathy(fp: FocusPossibility) =
 			findOwn.contains(cathy) &&
-			fp.connections.exists(c => c.reacting == cathy && isUnseen(c.order))
+			fp.connections.exists(c => c.isInstanceOf[FinesseConn] && c.reacting == cathy && isUnseen(c.order))
 
 		if normalRes.exists(fp => isPreemptedTriple(fp) || isUnseenMultiSelfOnBob(fp) || isUnseenSelfOnCathy(fp)) then
 			val dbRes = connectDoubleBluff(ctx, id, looksDirect, thinksStall, initialConnCtx.ignore, findOwn)
@@ -851,6 +851,38 @@ def connectDoubleBluff(ctx: ClueContext, id: Identity, looksDirect: Boolean, thi
 						findSingleConn(ctx1, p, next2Id, checkConnCtx1, ConnectOpts(assumeTruth = true)).isDefined
 				}
 
+			// Whether a single bluff on Bob followed purely by prompts / known cards already explains the clue
+			// (e.g. Bob bluffs b2, Cathy has a clued 3 promptable as b3, receiver has b4).
+			lazy val hasSingleBluffPrompt: Boolean =
+				id.rank > nextId.rank + 1 && {
+					@annotation.tailrec
+					def loop(rank: Int, hypoGame: HGroup, connSet: FastBitSet): Boolean =
+						if rank == id.rank then true
+						else
+							val reqId = Identity(id.suitIndex, rank)
+							val hypoCtx = ctx.copy(game = hypoGame)
+							val isDirect = looksDirect && (
+								(clue.kind == ClueKind.Colour && hypoGame.common.thoughts(focus).possible.contains(reqId)) ||
+								positional.isDefined ||
+								bob == receiver
+							)
+							val nextOrder =
+								findKnownConn(hypoCtx, reqId, id, ignore.union(connSet), ConnectOpts(findOwn = findOwn)).map(_.order)
+									.orElse:
+										playersUntil(state.numPlayers, bob, giver).findSome: p =>
+											if p == receiver && isDirect then None
+											else
+												prev.common.findClued(prev, p, reqId, ignore.union(connSet))
+													.find: o =>
+														!rainbowMismatch(prev, hypoGame, action, reqId, o) &&
+														(if p == cathy then game.players(cathy).thoughts(o).possible.contains(reqId) else knownId(o).forall(_ == reqId))
+							nextOrder match
+								case None => false
+								case Some(o) => loop(rank + 1, hypoGame.withState(_.withPlay(reqId)), connSet.incl(o))
+
+					loop(nextId.rank + 1, game.withState(_.withPlay(nextId)), connected.incl(bobOrder))
+				}
+
 			def validPair(b1: Identity, b2: Identity): Boolean =
 				state.isPlayable(b1) &&
 				!state.isInverted(b1) &&
@@ -861,7 +893,7 @@ def connectDoubleBluff(ctx: ClueContext, id: Identity, looksDirect: Boolean, thi
 					!s1.withPlay(b2).isBasicTrash(id) &&
 					doubleBluffDisconnect(game, clue, b2, focus) &&
 					// Must not already resolve after Bob's blind-play alone (unless Bob's play failed single-bluff disconnect, i.e. PDB)
-					!(isSingleBluffRank && (b1.next.contains(id) || bluffDisconnect(game, clue, b1, focus)))
+					!((isSingleBluffRank || hasSingleBluffPrompt) && (b1.next.contains(id) || bluffDisconnect(game, clue, b1, focus)))
 				}
 
 			val pairOpt: Option[(List[Identity], List[Identity])] = (knownId(bobOrder), knownId(cathyOrder)) match

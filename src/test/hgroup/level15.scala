@@ -638,6 +638,68 @@ class PrinciplesAndRestrictions extends munit.FunSuite:
 		hasInfs(game, None, Bob, 3, Vector("p2"))
 		hasInfs(game, None, Bob, 1, Vector("p4"))
 
+	test("reads single bluff plus prompt on Cathy instead of double bluff"):
+		// As Cathy (Alice): holds clued 3 (b3) and unclued slot 1. Cathy clues blue to Bob (b4 with b1 on stack)
+		// while Donald plays r2 (bluff). Alice must treat this as a Single Bluff + Prompt, not a Double Bluff!
+		val asCathy = setup(HGroup.atLevel(15), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b4", "y5", "p4", "p4"),
+			Vector("g3", "r3", "r4", "p2"),
+			Vector("r2", "y3", "g4", "p5")
+		),
+			starting = Cathy,
+			clueTokens = 5,
+			playStacks = Some(Vector(1, 0, 1, 1, 3)),
+			init = preClue[HGroup](Alice, 2, Seq("3"))
+		)
+		.pipe(takeTurn("Cathy clues blue to Bob"))
+		.tap: g =>
+			assertEquals(g.lastMove, Some(ClueInterp.Play))
+			hasStatus(g, Donald, 1, CardStatus.Bluffed)
+			hasStatus(g, Alice, 1, CardStatus.None)
+		.pipe(takeTurn("Donald plays r2", "g2"))
+		.tap: g =>
+			hasStatus(g, Alice, 1, CardStatus.None)
+			assert(!g.isBlindPlaying(g.state.hands(Alice.ordinal)(0)))
+		.pipe(takeTurn("Alice discards r4 (slot 4)"))
+
+		hasInfs(asCathy, None, Bob, 1, Vector("b4"))
+
+		// As giver (Alice): Cathy holds clued 3 (actually r3, but looks promptable as b3 to Cathy).
+		// Giving blue to Donald (b4) cannot be a Double Bluff because Cathy will read it as a Single Bluff + Prompt.
+		val asGiver = setup(HGroup.atLevel(15), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r2", "y3", "g4", "p5"),
+			Vector("y1", "r3", "g4", "b5"),
+			Vector("b4", "y5", "p4", "p4")
+		),
+			clueTokens = 5,
+			playStacks = Some(Vector(1, 0, 1, 1, 3)),
+			init = preClue[HGroup](Cathy, 2, Seq("3"))
+		)
+		.pipe(takeTurn("Alice clues blue to Donald"))
+
+		assertEquals(asGiver.lastMove, Some(ClueInterp.Mistake))
+
+		// Multi-prompt generalization: b5 on b1 with Cathy holding clued 3 and Bob holding clued 4 (b4).
+		val multiPrompt = setup(HGroup.atLevel(15), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b5", "b4", "p4", "p4"),
+			Vector("g3", "r3", "r4", "p2"),
+			Vector("r2", "y3", "g4", "y5")
+		),
+			starting = Cathy,
+			clueTokens = 5,
+			playStacks = Some(Vector(1, 0, 1, 1, 3)),
+			init =
+				preClue[HGroup](Alice, 2, Seq("3")) andThen
+				preClue[HGroup](Bob, 2, Seq("4"))
+		)
+		.pipe(takeTurn("Cathy clues blue to Bob"))
+		.pipe(takeTurn("Donald plays r2", "g2"))
+
+		hasStatus(multiPrompt, Alice, 1, CardStatus.None)
+
 	test("giver does not give a double bluff that violates bobs truth principle"):
 		val game = setup(HGroup.atLevel(15), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
