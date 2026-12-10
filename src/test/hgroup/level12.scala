@@ -3,7 +3,7 @@ package tests.hgroup.level12
 import cats.effect.unsafe.implicits.global
 
 import scala_bot.basics._
-import scala_bot.test.{hasInfs, hasStatus, Player, setup, takeTurn, TestVariant}, Player._
+import scala_bot.test.{hasInfs, hasStatus, Player, preClue, setup, takeTurn, TestVariant}, Player._
 import scala_bot.hgroup.HGroup
 
 import scala_bot.utils.{pipe, tap}
@@ -150,3 +150,121 @@ class Stale1s extends munit.FunSuite:
 		// Alice's y1 was blocking, so this is a play clue.
 		hasStatus(game, Alice, 5, CardStatus.None)
 		assertEquals(game.common.thinksPlayables(game, Alice.ordinal), Vector(game.state.hands(Alice.ordinal)(3)))
+
+class PromptContext extends munit.FunSuite:
+	override def beforeAll() = Logger.setLevel(LogLevel.Off)
+
+	test("doesn't confirm a prompt when the played card could be known playable via our hand"):
+		// Adapted from https://hanab.live/shared-replay/2094258#44
+		// Bob holds y3 clued yellow (inferred [y3, y5], since y4 is visible/out of infs).
+		// Cathy clues 4 to Alice's chop (saving critical r4, which Alice also reads as a y4 prompt on Bob's y3).
+		// When Bob plays y3, Alice could be holding the single missing y5, so Alice must not narrow slot 4 to y4.
+		def buildGame(level: Int, bobOldInfs: Vector[String]) =
+			setup(HGroup.atLevel(level), Vector(
+				Vector("xx", "xx", "xx", "xx"),
+				Vector("p4", "g4", "y3", "g3"),
+				Vector("r1", "b5", "r2", "r5"),
+				Vector("p1", "y4", "g1", "r3")
+			),
+				starting = Cathy,
+				playStacks = Some(Vector(0, 2, 5, 2, 5)),
+				discarded = Vector("r4"),
+				clueTokens = 3,
+				init =
+					preClue[HGroup](Bob, 3, Seq("yellow")) andThen
+					((g: HGroup) => g.withThought(g.state.hands(Bob.ordinal)(2)): t =>
+						val infs = IdentitySet.from(bobOldInfs.map(g.state.expandShort))
+						t.copy(inferred = infs, infoLock = infs.toOpt)
+					)
+			)
+			.pipe(takeTurn("Cathy clues 4 to Alice (slot 4)"))
+			.pipe(takeTurn("Donald discards g1", "b3"))
+			.pipe(takeTurn("Alice discards b2 (slot 1)"))
+			.pipe(takeTurn("Bob plays y3", "p3"))
+
+		val lv12 = buildGame(12, Vector("y3", "y5"))
+		hasInfs(lv12, Some(Alice), Alice, 4, Vector("r4", "y4"))
+
+		// Below level 12, the prompt is still confirmed as usual.
+		val lv11 = buildGame(11, Vector("y3", "y5"))
+		hasInfs(lv11, Some(Alice), Alice, 4, Vector("y4"))
+
+		// When more than 1 blocking card copy is missing (e.g. both y4 and y5 could block), confirm the prompt.
+		val multiBlock = buildGame(12, Vector("y3", "y4", "y5"))
+		hasInfs(multiBlock, Some(Alice), Alice, 4, Vector("y4"))
+
+	test("doesn't confirm a prompt when the blocking identity could be eliminated by good touch"):
+		def buildGame(
+			bobOldInfs: Vector[String],
+			donaldHand: Vector[String],
+			cathyClue: String
+		) =
+			setup(HGroup.atLevel(12), Vector(
+				Vector("xx", "xx", "xx", "xx"),
+				Vector("p4", "g4", "y3", "g3"),
+				Vector("r1", "b5", "r2", "r5"),
+				donaldHand
+			),
+				starting = Cathy,
+				playStacks = Some(Vector(0, 2, 5, 2, 5)),
+				discarded = Vector("r4"),
+				clueTokens = 3,
+				init =
+					preClue[HGroup](Bob, 3, Seq("yellow")) andThen
+					((g: HGroup) => g.withThought(g.state.hands(Bob.ordinal)(2)): t =>
+						val infs = IdentitySet.from(bobOldInfs.map(g.state.expandShort))
+						t.copy(inferred = infs, infoLock = infs.toOpt)
+					)
+			)
+			.pipe(takeTurn(cathyClue))
+			.pipe(takeTurn("Donald discards g1", "b3"))
+			.pipe(takeTurn("Alice discards b2 (slot 1)"))
+			.pipe(takeTurn("Bob plays y3", "p3"))
+
+		// If Donald has a clued y4 (blocking Bob's y2 with infs [y2, y4, y5]), Bob eliminates y4 by
+		// good touch even with 2 copies of y4 left, leaving only y5 (1 copy) unaccounted for.
+		// Contrast with Donald's y4 being unclued, where both y4 (2nd copy) and y5 are missing.
+		def buildOtherHandGame(clueDonaldY4: Boolean) =
+			setup(HGroup.atLevel(12), Vector(
+				Vector("xx", "xx", "xx", "xx"),
+				Vector("p4", "g4", "y2", "g3"),
+				Vector("r1", "b5", "r2", "r5"),
+				Vector("p1", "y4", "g1", "r4")
+			),
+				starting = Cathy,
+				playStacks = Some(Vector(0, 1, 5, 0, 5)),
+				discarded = Vector("r3"),
+				clueTokens = 3,
+				init =
+					preClue[HGroup](Bob, 3, Seq("yellow")) andThen
+					((g: HGroup) => g.withThought(g.state.hands(Bob.ordinal)(2)): t =>
+						val infs = IdentitySet.from(Vector("y2", "y4", "y5").map(g.state.expandShort))
+						t.copy(inferred = infs, infoLock = infs.toOpt)
+					) andThen
+					(if clueDonaldY4 then preClue[HGroup](Donald, 2, Seq("4")) else identity[HGroup])
+			)
+			.pipe(takeTurn("Cathy clues 3 to Alice (slot 4)"))
+			.pipe(takeTurn("Donald discards g1", "b3"))
+			.pipe(takeTurn("Alice discards b2 (slot 1)"))
+			.pipe(takeTurn("Bob plays y2", "p3"))
+
+		hasInfs(buildOtherHandGame(clueDonaldY4 = true), Some(Alice), Alice, 4, Vector("r3", "y3"))
+		hasInfs(buildOtherHandGame(clueDonaldY4 = false), Some(Alice), Alice, 4, Vector("y3"))
+
+		// If Cathy's 4 save also touches an ancillary 4 in Alice's hand (slot 3), Bob could see y4 there
+		// and eliminate y4 by good touch even though 2 copies of y4 remain unaccounted for.
+		val cluedInOurHand = buildGame(
+			bobOldInfs = Vector("y3", "y4"),
+			donaldHand = Vector("p1", "b1", "g1", "r3"),
+			cathyClue = "Cathy clues 4 to Alice (slots 3,4)"
+		)
+		hasInfs(cluedInOurHand, Some(Alice), Alice, 4, Vector("r4", "y4"))
+
+		// Without an ancillary touched 4 (only the prompt focus in slot 4 is touched) and 2 copies of y4 left,
+		// good touch does not explain Bob's play independently, so Alice confirms the prompt.
+		val onlyFocusClued = buildGame(
+			bobOldInfs = Vector("y3", "y4"),
+			donaldHand = Vector("p1", "b1", "g1", "r3"),
+			cathyClue = "Cathy clues 4 to Alice (slot 4)"
+		)
+		hasInfs(onlyFocusClued, Some(Alice), Alice, 4, Vector("y4"))

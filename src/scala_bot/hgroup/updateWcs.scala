@@ -290,10 +290,10 @@ def updateWc(prev: HGroup, game: HGroup, action: Action, wc: WaitingConnection, 
 		else
 			action match
 				case PlayAction(_, order, _) =>
-					resolvePlayed(game, wc, order)
+					resolvePlayed(prev, game, wc, order)
 
 				case d: DiscardAction if d.failed || wc.currConn.matchesP { case f: FinesseConn => f.inverted } =>
-					resolvePlayed(game, wc, d.order)
+					resolvePlayed(prev, game, wc, d.order)
 
 				case DiscardAction(playerIndex, order, _, failed) =>
 					Log.highlight(Console.YELLOW, s"waiting card ${state.logId(wc.currConn.order)} discarded?? ${prev.chop(playerIndex)}")
@@ -494,7 +494,7 @@ def resolveRetained(prev: HGroup, game: HGroup, action: Action, wc: WaitingConne
 	Log.highlight(Console.CYAN, s"$name didn't react with a waiting connection, removing ${state.logId(wc.inference)}")
 	UpdateResult.Remove
 
-def resolvePlayed(game: HGroup, wc: WaitingConnection, play: Int): UpdateResult =
+def resolvePlayed(prev: HGroup, game: HGroup, wc: WaitingConnection, play: Int): UpdateResult =
 	val state = game.state
 
 	Log.info(s"waiting card ${state.logId(play)} played")
@@ -516,6 +516,75 @@ def resolvePlayed(game: HGroup, wc: WaitingConnection, play: Int): UpdateResult 
 			)
 		)
 
+	lazy val couldBeVisibilityPlay =
+		game.level >= Level.Context &&
+		wc.currConn.matchesP { case p: PromptConn => !p.hidden && p.reacting != wc.receiver } && {
+			val reacting = wc.currConn.reacting
+			val order = wc.currConn.order
+			val hiddenPlayer = wc.receiver
+			val prePromptInfs = prev.common.thoughts(order).oldInferred
+				.getOrElse(prev.common.thoughts(order).inferred)
+				.intersect(prev.players(reacting).thoughts(order).possible)
+			val blockingIds = prePromptInfs
+				.difference(prev.state.playableSet.union(prev.state.trashSet))
+				.filter(!prev.common.isDuped(prev, _, order))
+			val hiddenPlayerView = if hiddenPlayer == prev.state.ourPlayerIndex then prev.me else prev.players(hiddenPlayer)
+
+			def isActiveTouched(o: Int): Boolean =
+				prev.isTouched(o) &&
+				!prev.meta(o).trash &&
+				prev.meta(o).status != CardStatus.CalledToDiscard &&
+				!prev.common.orderTrash(prev, o)
+
+			def touchedOutsideHidden(b: Identity): Boolean =
+				(0 until prev.state.numPlayers).exists: p =>
+					p != hiddenPlayer &&
+					prev.state.hands(p).exists: o =>
+						o != order && isActiveTouched(o) && (
+							if p == reacting then prev.players(reacting).thoughts(o).matches(b, infer = true)
+							else if p == prev.state.ourPlayerIndex then prev.me.thoughts(o).matches(b, infer = true)
+							else prev.state.deck(o).matches(b)
+						)
+
+			def hasTouchedCandidateInHidden(b: Identity): Boolean =
+				prev.state.hands(hiddenPlayer).exists: o =>
+					isActiveTouched(o) &&
+					!(o == wc.focus && wc.inference == b) &&
+					hiddenPlayerView.thoughts(o).possibilities.contains(b)
+
+			def hasPossibleInHidden(b: Identity): Boolean =
+				prev.state.hands(hiddenPlayer).exists: o =>
+					!(o == wc.focus && wc.inference == b) &&
+					hiddenPlayerView.thoughts(o).possible.contains(b)
+
+			def visibleOutsideHidden(b: Identity): Int =
+				prev.state.baseCount(b.toOrd) + (0 until prev.state.numPlayers).summing: p =>
+					if p == hiddenPlayer then 0
+					else prev.state.hands(p).count: o =>
+						o != order && (
+							if p == reacting then prev.players(reacting).thoughts(o).matches(b)
+							else if p == prev.state.ourPlayerIndex then prev.me.thoughts(o).matches(b)
+							else prev.state.deck(o).matches(b)
+						)
+
+			val neededById = blockingIds.toList.map: b =>
+				if touchedOutsideHidden(b) then
+					(b, 0, true)
+				else
+					val m = (prev.state.cardCount(b.toOrd) - visibleOutsideHidden(b)).max(0)
+					if m == 0 then
+						(b, 0, true)
+					else if hasTouchedCandidateInHidden(b) then
+						(b, 1, true)
+					else
+						(b, m, false)
+
+			val totalNeeded = neededById.map(_._2).sum
+
+			totalNeeded <= 1 && neededById.forall: (b, _, covered) =>
+				covered || hasPossibleInHidden(b)
+		}
+
 	if missedReaction then
 		if wc.currConn.isInstanceOf[FinesseConn] && stompedFinesse then
 			Log.info(s"connecting card was stomped on, not confirming finesse")
@@ -523,6 +592,9 @@ def resolvePlayed(game: HGroup, wc: WaitingConnection, play: Int): UpdateResult 
 			if nextIndex.exists(wc.connections(_).reacting == wc.currConn.reacting) then
 				Log.info(s"connection requires a self blind play, removing due to occam's razor")
 				return UpdateResult.Remove
+
+		else if wc.currConn.isInstanceOf[PromptConn] && couldBeVisibilityPlay then
+			Log.info(s"prompted card could be known playable by visibility, not confirming prompt")
 
 		else if wc.currConn.isInstanceOf[PromptConn] || wc.currConn.isInstanceOf[FinesseConn] || game.level < Level.IntermediateFinesses then
 			return UpdateResult.Demonstrated(nextIndex)
