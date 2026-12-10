@@ -48,6 +48,34 @@ def unacceptableClue(prev: HGroup, game: HGroup, @annotation.unused action: Clue
 		Log.warn(s"clue finesses ${fSymmetric.get}, preventing a symmetric finesse from being dispoven!")
 		return true
 
+	val stompedFinesse =
+		if game.lastMove == Some(ClueInterp.Fix) || game.lastMove == Some(ClueInterp.Save) then None
+		else prev.waiting.find: wc =>
+			!wc.symmetric && !wc.ambiguousSelf &&
+			wc.receiver != giver && {
+				val connIdx = wc.connections.indexWhere: c =>
+					c.isInstanceOf[FinesseConn] &&
+					orders.contains(c.order) &&
+					isStompedFinesse(game, c.order, c.reacting, wc.turn) &&
+					prev.xmeta(c.order).fStatus.exists { case FStatus.PossiblyOn(p) => p == wc.receiver; case _ => false }
+
+				connIdx != -1 && {
+					val afterPlay = wc.connections.take(connIdx + 1).foldLeft(prev.state): (s, c) =>
+						s.deck(c.order).id()
+							.orElse(Option.when(c.ids.length == 1)(c.ids.head))
+							.filter(s.isPlayable)
+							.fold(s)(s.withPlay)
+					val focusNotPlayable = !afterPlay.isPlayable(state.deck(wc.focus).id().getOrElse(wc.inference))
+					val targetThinksMaybePlayable =
+						prev.players(wc.receiver).thoughts(wc.focus).inferred.intersect(afterPlay.playableSet).nonEmpty
+					focusNotPlayable && targetThinksMaybePlayable
+				}
+			}
+
+	if stompedFinesse.isDefined then
+		Log.warn(s"clue stomps unconfirmed finesse for ${state.logId(stompedFinesse.get.focus)}, preventing its blind play from confirming the finesse!")
+		return true
+
 	if game.lastMove == Some(ClueInterp.Play) && playablesResult(prev, game)._2.isEmpty then
 		// Log.info(s"${prev.me.hypoPlays.fmt} ${game.me.hypoPlays.fmt}")
 		Log.warn("play clue with no new playables! (duped existing playable?)")

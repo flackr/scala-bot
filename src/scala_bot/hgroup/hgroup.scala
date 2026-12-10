@@ -50,6 +50,8 @@ case class XConvData(
 	idUncertain: Boolean = false,
 	fStatus: Seq[FStatus] = Nil,
 	turnFinessed: Option[Int] = None,
+	/** The turn a finessed card was stomped by a subsequent clue. */
+	turnStomped: Option[Int] = None,
 	/** The valid identities of the card that were promised when it was finessed, if they exist. */
 	finesseIds: Option[IdentitySet] = None
 )
@@ -803,6 +805,12 @@ object HGroup:
 									stallInterp = if g.lastMove == Some(ClueInterp.Stall) then g.stallInterp else None
 								)
 			.elim()
+			.pipe: g =>
+				action.orders.foldLeft(g): (acc, o) =>
+					if isStompedByClue(prev, acc, action, o) then
+						acc.withXMeta(o)(_.copy(turnStomped = Some(acc.state.turnCount)))
+					else
+						acc
 			.when(g => unacceptableClue(prev, g, action)): g =>
 				g.withMove(ClueInterp.Mistake, overwrite = true)
 

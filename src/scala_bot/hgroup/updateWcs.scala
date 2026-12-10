@@ -494,6 +494,36 @@ def resolveRetained(prev: HGroup, game: HGroup, action: Action, wc: WaitingConne
 	Log.highlight(Console.CYAN, s"$name didn't react with a waiting connection, removing ${state.logId(wc.inference)}")
 	UpdateResult.Remove
 
+/** Whether `action` stomps on a previously blind-playing `order` (either focusing it directly,
+  * or touching it while unclued such that it would have been focused if it were not blind-playing).
+  */
+def isStompedByClue(prev: HGroup, game: HGroup, action: ClueAction, order: Int): Boolean =
+	action.orders.contains(order) &&
+	prev.isBlindPlaying(order) && (
+		game.meta(order).focused || (
+			!prev.state.deck(order).clued &&
+			prev.xmeta(order).fStatus.exists { case FStatus.PossiblyOn(p) => p != action.giver; case _ => false } && {
+				val unfinessedPrev = prev.withMeta(order)(_.copy(status = CardStatus.None))
+				game.determineFocus(unfinessedPrev, action).focus == order
+			}
+		)
+	)
+
+/** Whether a finessed waiting-connection card `order` was stomped by a clue given after `wcTurn`. */
+def isStompedFinesse(game: HGroup, order: Int, reacting: Int, wcTurn: Int): Boolean =
+	val state = game.state
+	val card = state.deck(order)
+
+	card.clued && card.clues.last.turn > wcTurn && (
+		game.meta(order).focused ||
+		game.xmeta(order).turnStomped.exists(_ > wcTurn) || (
+			game.common.thinksPlayables(game, reacting).isEmpty &&
+			game.common.thoughts(order).oldPossible.existsO(_.forall: i =>
+				state.isPlayable(i) || card.matches(i, assume = true) || state.isBasicTrash(i)
+			)
+		)
+	)
+
 def resolvePlayed(game: HGroup, wc: WaitingConnection, play: Int): UpdateResult =
 	val state = game.state
 
@@ -505,19 +535,8 @@ def resolvePlayed(game: HGroup, wc: WaitingConnection, play: Int): UpdateResult 
 		case _: FinesseConn => true
 		case _: PromptConn => true
 
-	lazy val stompedFinesse =
-		val card = state.deck(wc.currConn.order)
-
-		card.clued && card.clues.last.turn > wc.turn && (
-			game.meta(wc.currConn.order).focused || (
-				game.common.thinksPlayables(game, wc.currConn.reacting).isEmpty &&
-				game.common.thoughts(wc.currConn.order).oldPossible.get.forall: i =>
-					state.isPlayable(i) || card.matches(i, assume = true) || state.isBasicTrash(i)
-			)
-		)
-
 	if missedReaction then
-		if wc.currConn.isInstanceOf[FinesseConn] && stompedFinesse then
+		if wc.currConn.isInstanceOf[FinesseConn] && isStompedFinesse(game, wc.currConn.order, wc.currConn.reacting, wc.turn) then
 			Log.info(s"connecting card was stomped on, not confirming finesse")
 
 			if nextIndex.exists(wc.connections(_).reacting == wc.currConn.reacting) then
