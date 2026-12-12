@@ -446,7 +446,7 @@ case class HGroup(
 				val tpFocus = cluedGame.chop(receiver)
 
 				return tpFocus.fold(FocusResult(chop.get, chop = true)): focus =>
-					Log.highlight(Console.CYAN, s"trash push on ${state.logId(focus)} $focus")
+					// Log.highlight(Console.CYAN, s"trash push on ${state.logId(focus)} $focus")
 					FocusResult(focus, positional = Some(Positional.TrashPush))
 
 			if !stale1 then
@@ -1002,7 +1002,7 @@ object HGroup:
 							case Left(err) =>
 								Log.info(s"couldn't solve endgame: $err")
 								None
-							case Right((perform, winrate)) =>
+							case Right((perform, winrate, _)) =>
 								if winrate < Frac(1, 100) then
 									Log.info(s"winrate below 1% (${winrate.toString}), skipping")
 									None
