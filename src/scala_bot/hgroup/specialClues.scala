@@ -35,7 +35,7 @@ def validBluff(game: HGroup, action: ClueAction, blind: Identity, reacting: Int,
 		!game.xmeta(o).fStatus.contains(FStatus.PossiblyOn(giver)) && {
 			val wcsUsingO = game.waiting.filter(wc => !wc.symmetric && !wc.ambiguousSelf && wc.connections.exists(_.order == o))
 			wcsUsingO.nonEmpty && wcsUsingO.groupBy(_.focus).forall: (oldFocus, wcs) =>
-				val finesseInfs = IdentitySet.from(wcs.map(_.inference))
+				val finesseInfs = wcs.foldLeft(IdentitySet.empty)((a, wc) => a.union(wc.inferences))
 				val nonFinesseInfs = game.common.thoughts(oldFocus).inferred.difference(finesseInfs)
 				// If oldFocus would be the same identity as blind, giver wouldn't bluff blind (duplicating oldFocus).
 				nonFinesseInfs.difference(blind).nonEmpty
@@ -268,7 +268,7 @@ def interpSpecialClue(ctx: ClueContext): SpecialClueResult =
 						game.state.isBasicTrash(Identity(suitIndex, clue.value))
 				)
 			.withMove:
-				if giver == state.ourPlayerIndex && !game.me.isTrash(game, state.deck(focus).id().get, focus) then
+				if giver == state.ourPlayerIndex && !state.deck(focus).id().exists(game.me.isTrash(game, _, focus)) then
 					ClueInterp.Mistake
 				else
 					ClueInterp.Fix
