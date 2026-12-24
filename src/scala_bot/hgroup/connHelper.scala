@@ -22,7 +22,10 @@ def assignConns(game: HGroup, action: ClueAction, fps: Seq[FocusPossibility], fo
 		_.filter(p => bluffPlayables.forall(_.contains(p)))
 
 	// Don't assign symmetric/ambiguous/save connections
-	val toAssign = fps.filterNot(fp => fp.symmetric || fp.ambiguous || fp.save || fp.complicated)
+	val toAssign = fps.filterNot:
+		case f: RegularFP if f.complicated => true
+		case f => f.symmetric || f.ambiguous || f.save
+
 	val doubleBluffOrders =
 		if game.level < Level.DoubleBluffs then FastBitSet.empty
 		else FastBitSet.from:
@@ -37,7 +40,7 @@ def assignConns(game: HGroup, action: ClueAction, fps: Seq[FocusPossibility], fo
 
 	toAssign.foldLeft(game): (a, fp) =>
 		val trashProofOrders =
-			if !fp.trashFinesse || !fp.needsBlindPlay || receiver == state.ourPlayerIndex then
+			if !fp.isBlindTrashFinesse || receiver == state.ourPlayerIndex then
 				FastBitSet.empty
 			else
 				val (_, orders) = fp.connections.zipWithIndex.foldLeftOpt((giver, FastBitSet.empty)):
@@ -318,7 +321,7 @@ def urgentSave(ctx: ClueContext): Boolean =
 def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: SymmetricInterp, looksDirect: Boolean, thinksStall: FastBitSet, ambiguousOwn: Seq[FocusPossibility] = Nil) =
 	val ClueContext(prev, game, action, _) = ctx
 	val state = game.state
-	val ClueAction(giver, receiver, _, clue) = action
+	val ClueAction(giver, receiver, orders, clue) = action
 	val FocusResult(focus, chop, positional) = ctx.focusResult
 
 	val symmetricFps =
@@ -382,14 +385,14 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 
 	val fpsToWrite =
 		if simplestFps.forall(fp => fp.symmetric || fp.ambiguous) then
-			simplestFps.map(fp => if fp.ambiguous then fp.copy(ambiguous = false) else fp)
+			simplestFps.map(fp => if fp.ambiguous then fp.withAmbiguous(false) else fp)
 		else
 			simplestFps.filter(!_.ambiguous)
 
 	val trueFp = simplestFps.find(fp => state.deck(focus).id().exists(fp.ids.contains))
 
 	lazy val stompedWc = game.waiting.exists: wc =>
-		(!game.inEndgame || wc.needsBlindPlay) &&
+		(!game.inEndgame || wc.isBlindTrashFinesse) &&
 		!wc.symmetric && !wc.ambiguousSelf &&
 		wc.connections.exists: conn =>
 			conn.order == focus ||
@@ -417,12 +420,12 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 			)
 		else if game.level >= Level.DoubleBluffs && trueFp.isBluff && trueFp.connections.lift(1).exists(c => c.isBluff && c.reacting == receiver) then
 			val bobConn = trueFp.connections.head
-			val afterBobTrue = trueFp.copy(connections = trueFp.connections.drop(1))
+			val afterBobTrue = trueFp.withConnections(trueFp.connections.drop(1))
 
 			Some((fps ++ symmetricFps).filter: fp =>
 				game.players(receiver).thoughts(focus).possible.intersect(fp.ids).nonEmpty &&
 				fp.connections.headOption.exists(_.order == bobConn.order) &&
-				fpSimplicity(state, fp.copy(connections = fp.connections.drop(1)), receiver, state.ourPlayerIndex) < fpSimplicity(state, afterBobTrue, receiver, state.ourPlayerIndex)
+				fpSimplicity(state, fp.withConnections(fp.connections.drop(1)), receiver, state.ourPlayerIndex) < fpSimplicity(state, afterBobTrue, receiver, state.ourPlayerIndex)
 			)
 		else
 			None
@@ -478,7 +481,7 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 		game.dcStatus == DcStatus.Scream &&
 		state.numPlayers > 2
 
-	val trashFps = simplestFps.filter(_.trashFinesse)
+	val trashFps = simplestFps.collect { case f: TrashFinesseFP => f }
 	val trashPush = interp == ClueInterp.Play && positional.contains(Positional.TrashPush)
 
 	game.withThought(focus): t =>
@@ -495,7 +498,7 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 		t.copy(inferred = newInferred, infoLock = newInferred.toOpt)
 
 	.when(_ => trashFps.exists(fp => !fp.symmetric || receiver == state.ourPlayerIndex)): g =>
-		action.orders.foldLeft(g): (acc, o) =>
+		orders.foldLeft(g): (acc, o) =>
 			if prev.state.deck(o).clued then acc else
 				acc.withMeta(o)(_.copy(trash = true))
 					.when(_ => o != focus):
@@ -521,7 +524,7 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 			fp.connections.lift(i + 1).map(_.reacting).getOrElse(action.receiver)
 
 		simplestFps.foldLeft(_): (a, fp) =>
-			if fp.symmetric || fp.complicated then a else
+			if fp.symmetric || fp.matchesP { case f: RegularFP => f.complicated } then a else
 				fp.connections.zipWithIndex.foldLeft(a):
 					case (acc, (conn, i)) =>
 						def writePlayLink(conn: PlayableConn) =
@@ -534,7 +537,7 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 									case _ => false
 
 								fp2 != fp && {
-									(fp2.save && fp2.ids.exists(!state.isPlayable(_))) ||
+									(fp2.save && fp2.ids.difference(state.playableSet).nonEmpty) ||
 									// If there exists a focus possibility sharing this playable whose next reacting player is different,
 									// don't write a play link (otherwise, playing this card may trigger writing playable ids on the receiver too early).
 									(matchingIndex != -1 && nextReacting(fp2, matchingIndex) != nextReact)
@@ -579,32 +582,13 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 		val (ambiguousFps, unambiguousFps) = allFps.partition(_.ambiguous)
 
 		val unambiguousWcs = unambiguousFps.collect:
-			case fp if requiresWc(fp) => WaitingConnection(
-				fp.connections,
-				giver,
-				receiver,
-				state.turnCount,
-				focus,
-				fp.ids,
-				symmetric = fp.symmetric,
-				ambiguousSelf = !simplestFps.contains(fp) || fp.complicated,	// If it's too complicated, it could be an ambiguous connection
-				trashFinesse = fp.trashFinesse,
-				needsBlindPlay = fp.needsBlindPlay
-			)
+			case fp if requiresWc(fp) =>
+				// If it's too complicated, it could be an ambiguous connection
+				fp.toWC(giver, receiver, state.turnCount, focus, ambiguousSelf = !simplestFps.contains(fp))
 
 		val ambiguousWcs = (ambiguousOwn ++ ambiguousFps).collect:
-			case fp if requiresWc(fp) && fp.connections.nonEmpty && !fp.isBluff => WaitingConnection(
-				fp.connections,
-				giver,
-				receiver,
-				state.turnCount,
-				focus,
-				fp.ids,
-				ambiguousSelf = true,
-				trashFinesse = fp.trashFinesse,
-				needsBlindPlay = fp.needsBlindPlay
-			)
-
+			case fp if requiresWc(fp) && fp.connections.nonEmpty && !fp.isBluff =>
+				fp.toWC(giver, receiver, state.turnCount, focus, ambiguousSelf = true)
 		g.copy(
 			waiting = g.waiting ++ unambiguousWcs ++ ambiguousWcs,
 			clued1sOnChop = if chop then g.clued1sOnChop.incl(focus) else g.clued1sOnChop
