@@ -41,15 +41,16 @@ def stompedWc(prev: HGroup, game: HGroup, action: Action, wc: WaitingConnection)
 			val focus = game.determineFocus(prev, action).focus
 
 			wc.connections.exists: conn =>
-				!(conn.hidden && conn.reacting == giver) &&		// Allow a hidden player to stomp, since they don't know
-				(conn.ids.forall(game.state.deck(focus).id().contains) || (
-					wc.trashFinesse && wc.needsBlindPlay &&
-					game.waiting.exists: w =>
-						w.turn == game.state.turnCount &&
-						!w.symmetric &&
-						w.connections.existsM:
-							case f: FinesseConn => f.order == conn.order
-				))
+				!(conn.hidden && conn.reacting == giver) &&	{	// Allow a hidden player to stomp, since they don't know
+					conn.ids.forall(game.state.deck(focus).id().contains) || {
+						wc.isBlindTrashFinesse &&
+						game.waiting.exists: w =>
+							w.turn == game.state.turnCount &&
+							!w.symmetric &&
+							w.connections.existsM:
+								case f: FinesseConn => f.order == conn.order
+					}
+				}
 
 def unplayableAlt(game: HGroup, action: Action, wc: WaitingConnection) =
 	val (order, reacting) = (wc.currConn.order, wc.currConn.reacting)
@@ -116,24 +117,24 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 
 			case UpdateResult.Advance(nextIndex, skipped) =>
 				struct.copy(
-					wcs = struct.wcs :+ wc.copy(connections = conns.drop(nextIndex)),
+					wcs = struct.wcs :+ wc.withConnections(conns.drop(nextIndex)),
 					toRemove = struct.toRemove :++ (if !skipped then struct.toRemove else conns.take(nextIndex)),
 				)
 
 			case UpdateResult.AmbiguousPassback =>
-				struct.copy(wcs = struct.wcs :+ wc.copy(ambiguousPassback = true))
+				struct.copy(wcs = struct.wcs :+ wc.asInstanceOf[RegularWC].copy(ambiguousPassback = true))
 
 			case UpdateResult.SelfPassback =>
-				struct.copy(wcs = struct.wcs :+ wc.copy(selfPassback = true))
+				struct.copy(wcs = struct.wcs :+ wc.asInstanceOf[RegularWC].copy(selfPassback = true))
 
 			case UpdateResult.Demonstrated(nextIndex, skipped) =>
 				val isBluff = wc.currConn.matchesP { case f: FinesseConn if f.isBluff => true }
 				val bluffResolved = isBluff && nextIndex.forall(i => !conns.drop(i).exists(_.isInstanceOf[FinesseConn]))
 
 				struct.copy(
-					wcs = if bluffResolved then struct.wcs else nextIndex.fold(struct.wcs)(i => struct.wcs :+ wc.copy(connections = conns.drop(i))),
+					wcs = if bluffResolved then struct.wcs else nextIndex.fold(struct.wcs)(i => struct.wcs :+ wc.withConnections(conns.drop(i))),
 					toRemove = struct.toRemove :++ (if !skipped then struct.toRemove else nextIndex.fold(conns)(conns.take)),
-					demos = struct.demos :+ nextIndex.fold(wc)(i => wc.copy(connections = conns.drop(i)))
+					demos = struct.demos :+ nextIndex.fold(wc)(i => wc.withConnections(conns.drop(i)))
 				)
 			case UpdateResult.Remove =>
 				if hypo.isDefined then struct else
@@ -234,68 +235,63 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 			val hasNonWcInfs = currGame.common.thoughts(focus).infoLock.isDefined && validNonWcInfs.nonEmpty
 			val allAmbiguousWcs = sameFocusWcs.filter(_.ambiguousSelf)
 
-			val (g2, newDisambiguated) =
-				if !hasNonWcInfs && allAmbiguousWcs.exists(!_.symmetric) && sameFocusWcs.forall(wc => wc.symmetric || wc.ambiguousSelf) then
-					val turn = sameFocusWcs.head.turn
-					val action = currGame.state.actionList(turn).collectFirst { case a: ClueAction => a }.get
+			acc.when(_ => !hasNonWcInfs && allAmbiguousWcs.exists(!_.symmetric) && sameFocusWcs.forall(wc => wc.symmetric || wc.ambiguousSelf)): _ =>
+				val turn = sameFocusWcs.head.turn
+				val action = currGame.state.actionList(turn).collectFirst { case a: ClueAction => a }.get
 
-					def wcSimp(wc: WaitingConnection) =
-						fpSimplicity(currGame.state, FocusPossibility(wc.inferences, wc.connections, ClueInterp.Play, symmetric = wc.symmetric, trashFinesse = wc.trashFinesse, needsBlindPlay = wc.needsBlindPlay, discharge = wc.discharge), wc.receiver, currGame.state.ourPlayerIndex)
+				def wcSimp(wc: WaitingConnection) =
+					fpSimplicity(currGame.state, wc.toFP, wc.receiver, currGame.state.ourPlayerIndex)
 
-					val actualId = currGame.me.thoughts(focus).id()
-					val baseWcs = allAmbiguousWcs.filter(wc => !wc.symmetric && actualId.forall(wc.inferences.contains))
-					val ambiguousWcs =
-						if baseWcs.isEmpty then allAmbiguousWcs
+				val actualId = currGame.me.thoughts(focus).id()
+				val baseWcs = allAmbiguousWcs.filter(wc => !wc.symmetric && actualId.forall(wc.inferences.contains))
+				val ambiguousWcs =
+					if baseWcs.isEmpty then allAmbiguousWcs
+					else
+						val minSimp = baseWcs.map(wcSimp).min
+						allAmbiguousWcs.filter(wcSimp(_) <= minSimp)
+				Log.error(s"assigning previously-ambiguous connections on $focus to ${ambiguousWcs.map(w => s"[${w.inferences.fmt(g.state)}]")}")
+				val assigned = assignConns(currGame, action, ambiguousWcs.map(_.toFP), focus, retroactive = true)
+					.withThought(focus): t =>
+						val newInferred = t.possible.intersect(ambiguousWcs.foldLeft(IdentitySet.empty)((a, wc) => a.union(wc.inferences)))
+						t.copy(inferred = newInferred, infoLock = if newInferred.nonEmpty then newInferred.toOpt else IdentitySetOpt.empty)
+				(assigned, disambiguatedWcs ++ ambiguousWcs)
+
+			.pipe: (g2, newDisambiguated) =>
+				val revertedTrashFinesse = game.waiting.collectFirst:
+					case w: TrashFinesseWC if w.focus == focus &&
+						!demos.exists(d => d.focus == focus && d.isInstanceOf[TrashFinesseWC]) &&
+						!sameFocusWcs.existsM { case w: TrashFinesseWC => !w.symmetric || w.receiver == game.state.ourPlayerIndex } => w
+
+				val g3 = revertedTrashFinesse.fold(g2): wc =>
+					wc.newlyTouched.foldLeft(g2): (acc, o) =>
+						if o == focus then
+							acc.withMeta(o)(_.copy(trash = false))
+								.withThought(o)(t => t.copy(infoLock = t.inferred.toOpt))
 						else
-							val minSimp = baseWcs.map(wcSimp).min
-							allAmbiguousWcs.filter(wcSimp(_) <= minSimp)
-					Log.error(s"assigning previously-ambiguous connections on $focus to ${ambiguousWcs.map(w => s"[${w.inferences.fmt(g.state)}]")}")
-					val assigned = assignConns(currGame, action, ambiguousWcs.map(wc => FocusPossibility(wc.inferences, wc.connections, ClueInterp.Play, symmetric = wc.symmetric, trashFinesse = wc.trashFinesse, needsBlindPlay = wc.needsBlindPlay, discharge = wc.discharge)), focus, retroactive = true)
-						.withThought(focus): t =>
-							val newInferred = t.possible.intersect(ambiguousWcs.foldLeft(IdentitySet.empty)((a, wc) => a.union(wc.inferences)))
-							t.copy(inferred = newInferred, infoLock = if newInferred.nonEmpty then newInferred.toOpt else IdentitySetOpt.empty)
-					(assigned, disambiguatedWcs ++ ambiguousWcs)
-				else
-					acc
+							acc.withMeta(o)(_.copy(trash = false))
+								.withThought(o)(t => t.copy(inferred = t.possible, infoLock = IdentitySetOpt.empty))
+					.pipe: base =>
+						game.state.hands(wc.receiver).foldLeft(base): (a, o) =>
+							if a.meta(o).cm && a.meta(o).reasoning.headOption.contains(wc.turn) then
+								a.withMeta(o)(_.copy(status = CardStatus.None))
+							else
+								a
 
-			val g3 = game.waiting.find(w => w.focus == focus && w.trashFinesse) match
-				case Some(wc) if !demos.exists(w => w.focus == focus && w.trashFinesse) && !sameFocusWcs.exists(w => w.trashFinesse && (!w.symmetric || w.receiver == game.state.ourPlayerIndex)) =>
-					val base = g2.withMeta(focus)(_.copy(trash = false))
-						.withThought(focus)(t => t.copy(infoLock = t.inferred.toOpt))
-					val base2 =
-						if game.level < Level.Ejections then
-							base
-						else
-							currGame.state.actionList.lift(wc.turn).flatMap(_.collectFirst { case a: ClueAction => a }).fold(base): ca =>
-								ca.orders.foldLeft(base): (a, o) =>
-									if o != focus && a.meta(o).trash && a.state.deck(o).clues.forall(_.turn >= wc.turn) then
-										val restoredInf = a.common.thoughts(o).possible.difference(a.state.trashSet)
-										a.withMeta(o)(_.copy(trash = false))
-											.withThought(o)(t => t.copy(inferred = restoredInf, infoLock = restoredInf.toOpt))
-									else
-										a
-					game.state.hands(wc.receiver).foldLeft(base2): (a, o) =>
-						if a.meta(o).cm && a.meta(o).reasoning.headOption.contains(wc.turn) then
-							a.withMeta(o)(_.copy(status = CardStatus.None))
-						else
-							a
-				case _ => g2
+				val g4 = game.waiting.find(w => w.focus == focus && w.isDischarge) match
+					case Some(_) if !demos.exists(w => w.focus == focus && w.isDischarge) && !sameFocusWcs.exists(w => w.isDischarge && (!w.symmetric || w.receiver == game.state.ourPlayerIndex)) =>
+						val keepTrash = demos.exists(w => w.focus == focus && w.isInstanceOf[TrashFinesseWC]) || sameFocusWcs.exists(w => w.isInstanceOf[TrashFinesseWC] && (!w.symmetric || w.receiver == game.state.ourPlayerIndex))
+						g3.withXMeta(focus)(_.copy(discharged = None))
+							.withMeta(focus): m =>
+								m.copy(
+									trash = if keepTrash then m.trash else false,
+									status = if m.status == CardStatus.CalledToDiscard then CardStatus.None else m.status
+								)
+							.withThought(focus)(t => t.copy(infoLock = t.inferred.toOpt))
+					case _ => g3
 
-			val g4 = game.waiting.find(w => w.focus == focus && w.discharge) match
-				case Some(_) if !demos.exists(w => w.focus == focus && w.discharge) && !sameFocusWcs.exists(w => w.discharge && (!w.symmetric || w.receiver == game.state.ourPlayerIndex)) =>
-					val keepTrash = demos.exists(w => w.focus == focus && w.trashFinesse) || sameFocusWcs.exists(w => w.trashFinesse && (!w.symmetric || w.receiver == game.state.ourPlayerIndex))
-					g3.withXMeta(focus)(_.copy(discharged = None))
-						.withMeta(focus): m =>
-							m.copy(
-								trash = if keepTrash then m.trash else false,
-								status = if m.status == CardStatus.CalledToDiscard then CardStatus.None else m.status
-							)
-						.withThought(focus)(t => t.copy(infoLock = t.inferred.toOpt))
-				case _ => g3
+				(g4, newDisambiguated)
 
-			(g4, newDisambiguated)
-
-		val accGame2 = demos.filter(w => w.discharge && !w.ambiguousSelf)
+		val accGame2 = demos.filter(w => w.isDischarge && !w.ambiguousSelf)
 			.groupBy(_.focus)
 			.foldLeft(accGame):
 				case (curr, (focusOrder, wcs)) =>
@@ -307,7 +303,7 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 						applyDischarge(curr, focusOrder, sample.receiver, sample.turn, ids, confirmed = true)
 
 		val newWcs = retainWCs.map: w =>
-			if disambiguatedWcs.contains(w) then w.copy(ambiguousSelf = false) else w
+			if disambiguatedWcs.contains(w) then w.withAmbiguousSelf(false) else w
 		.toList
 
 		accGame2.state.heldOrders.foldLeft(accGame2): (g, o) =>
@@ -317,7 +313,7 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 						case FStatus.ProvingTrashTo(to) =>
 							newWcs.exists: w =>
 								!w.symmetric && !w.ambiguousSelf &&
-								w.trashFinesse && w.needsBlindPlay &&
+								w.isBlindTrashFinesse &&
 								w.receiver == to &&
 								w.connections.exists(_.order == o)
 						case _ => true
@@ -354,7 +350,7 @@ def updateWc(prev: HGroup, game: HGroup, action: Action, wc: WaitingConnection, 
 			game.common.thoughts(conn.order).possible.intersect(conn.ids).isEmpty
 
 	lazy val impossibleFocus = wc.connections.headOption.forall(!_.isInstanceOf[PositionalConn]) &&
-		!((wc.trashFinesse || wc.discharge) && !state.hands(wc.receiver).contains(wc.focus)) &&
+		!((wc.isInstanceOf[TrashFinesseWC] || wc.isDischarge) && !state.hands(wc.receiver).contains(wc.focus)) &&
 		wc.inferences.nonEmpty &&
 		game.common.thoughts(wc.focus).possible.intersect(wc.inferences).isEmpty
 
@@ -445,7 +441,7 @@ def otherPlay(game: HGroup, action: Action, wc: WaitingConnection) =
 	!wc.currConn.isBluff	// Someone else can't play into a bluff
 
 def resolveOtherPlay(game: HGroup, wc: WaitingConnection) =
-	val nextIndex = wc.copy(connections = wc.connections.drop(1)).getNextIndex(game.state)
+	val nextIndex = wc.withConnections(wc.connections.drop(1)).getNextIndex(game.state)
 
 	if wc.currConn.isInstanceOf[FinesseConn] then // || game.level < Level.IntermediateFinesses
 		UpdateResult.Demonstrated(nextIndex.map(_ + 1), skipped = true)
@@ -569,7 +565,7 @@ def resolveRetained(prev: HGroup, game: HGroup, action: Action, wc: WaitingConne
 				conn.reacting == wc.currConn.reacting
 
 			!f.bluff &&
-			!wc.trashFinesse &&
+			!wc.isInstanceOf[TrashFinesseWC] &&
 			reacting != state.ourPlayerIndex &&		// can't pass back to ourselves
 			nonHiddenConns > 1 &&					// they need to play more than 1 card
 			wc.inferences.forall(inf => nonHiddenConns == inf.rank - state.playStacks(inf.suitIndex) - 1) &&	// they have all required cards

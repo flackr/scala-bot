@@ -138,7 +138,7 @@ def alternativeClue(ctx: ClueContext, severity: Int, maxStall: Int) =
 			case ClueInterp.Play =>
 				playables.exists(!prevState.deck(_).clued) &&
 				badTouch.isEmpty &&
-				!hypo.waiting.exists(wc => wc.turn == prevState.turnCount && wc.discharge) &&
+				!hypo.waiting.exists(wc => wc.turn == prevState.turnCount && wc.isDischarge) &&
 				// Can't expect them to clue a possible clued dupe in their hand or our hand
 				!playables.forall(prevState.deck(_).id().exists: id =>
 					(prevState.hands(giver) ++ prevState.ourHand).exists: o =>
