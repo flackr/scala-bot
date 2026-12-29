@@ -809,7 +809,7 @@ class UnknownDupeDischarge extends munit.FunSuite:
 		)
 		.pipe(takeTurn("Alice clues red to Cathy"))
 
-		assert(endgame.inEndgame)
+		assert(endgame.inEndgamePace)
 		hasStatus(endgame, Bob, 3, CardStatus.None)
 
 	test("still triggers UDD at 8 clues when other clues available"):
